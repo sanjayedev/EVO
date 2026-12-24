@@ -3,3 +3,5 @@ uvicorn>=0.34,<1
 sqlalchemy[asyncio]>=2.0,<2.1
 asyncpg>=0.30,<1
 httpx>=0.28,<1
+# SQLite adapter used by the transactional workspace tests
+aiosqlite>=0.20,<1
