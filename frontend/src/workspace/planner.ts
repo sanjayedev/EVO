@@ -74,3 +74,18 @@ export function plan(goal: string, answer?: number) {
     .map(action => track ? action : action + " — " + goal.slice(0, 86))
   return {reason, options, steps}
 }
+
+export function studyRequest(prompt:string, tasks:readonly {id:string;title:string;done:boolean}[]){
+  const command=prompt.trim().toLowerCase().replace(/[?!.]+$/, "")
+  const pending=tasks.filter(task=>!task.done)
+  const next=pending[0]
+  const progress=tasks.length-pending.length
+  if (/^(my |show (my )?)?(progress|status|tasks|roadmap)$/.test(command)){
+    return {reason:tasks.length ? progress+" of "+tasks.length+" complete. "+(next?"Up next in your queue:":"All steps complete."):"No saved tasks yet. Tell me what you want to learn.",steps:pending.slice(0,3).map(t=>t.title)}
+  }
+  if (/^(next( task| step)?|what('s| is) next|what should i (study|do)( next)?|continue|resume|done|finished|mark (it |task )?(done|complete))$/.test(command)){
+    return next?{reason:"Your next unfinished step. Mark it complete after you try it.",steps:[next.title],taskId:next.id}
+       :{reason:tasks.length?"All steps complete. Choose a new topic to practise.":"Start by telling me a subject and how much time you have.",steps:[]}
+  }
+  return undefined
+}

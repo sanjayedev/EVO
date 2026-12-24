@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.exc import IntegrityError
 
 from app.schemas import StudyPlan
-from app.workspace import save_plan, overview
+from app.workspace import save_plan, overview, clear_workspace
 
 
 class PlanTest(unittest.IsolatedAsyncioTestCase):
@@ -39,3 +39,10 @@ class PlanTest(unittest.IsolatedAsyncioTestCase):
             result = await overview(uid, db)
             self.assertEqual(result.profile.goal, "SQL")
             self.assertEqual(result.pending, 2)
+            other = uuid4()
+            await save_plan(plan, other, db)
+            await clear_workspace(uid, db)
+            cleared = await overview(uid, db)
+            self.assertEqual(cleared.profile.goal, "")
+            self.assertFalse(cleared.tasks)
+            self.assertEqual((await overview(other, db)).pending, 2)

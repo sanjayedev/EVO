@@ -21,16 +21,18 @@ function existing():Session|null{
  return null;
 }
 function clearSession(){memory=null;try{sessionStorage.removeItem(storageKey)}catch{/* Storage disabled. */}}
+class InvalidRefresh extends Error {}
 async function tokenRequest(grant:string,body:unknown):Promise<Tokens>{
  const r=await fetch(auth+"/token?grant_type="+grant,{method:"POST",signal:AbortSignal.timeout(15000),headers:{apikey:key,"Content-Type":"application/json"},body:JSON.stringify(body)});
- if(!r.ok){const data=await r.json().catch(()=>({}));const code=data.error_code||data.code;if(code==="email_not_confirmed")throw new Error("Confirm your email before signing in.");if(r.status===429)throw new Error("Too many sign-in attempts. Try again later.");throw new Error(r.status===400||r.status===401?"Invalid credentials or expired session. Please sign in again.":"Authentication service unavailable.");}
+ if(!r.ok){const data=await r.json().catch(()=>({}));const code=data.error_code||data.code;
+ if(grant==="refresh_token"&&(r.status===400||r.status===401))throw new InvalidRefresh("Session expired. Sign in again.");if(code==="email_not_confirmed")throw new Error("Confirm your email before signing in.");if(r.status===429)throw new Error("Too many sign-in attempts. Try again later.");throw new Error(r.status===400||r.status===401?"Invalid credentials or expired session. Please sign in again.":"Authentication service unavailable.");}
  return r.json() as Promise<Tokens>;
 }
 let renewal:Promise<string>|null=null;
 function renew():Promise<string>{if(renewal)return renewal;renewal=renewOnce().finally(()=>{renewal=null});return renewal}
 async function renewOnce():Promise<string>{
  const session=existing();if(!session)throw new Error("Sign in to continue.");
- try{return remember(await tokenRequest("refresh_token",{refresh_token:session.refreshToken}))}catch(e){clearSession();throw e}
+ try{return remember(await tokenRequest("refresh_token",{refresh_token:session.refreshToken}))}catch(e){if(e instanceof InvalidRefresh)clearSession();throw e}
 }
 async function validToken(fallback=""):Promise<string>{
  const session=existing();if(!session)return fallback;
@@ -61,7 +63,9 @@ export async function request(token:string,path:string,method="GET",body?:unknow
 }
 export async function readCloud(token:string):Promise<Workspace>{
  const data=await request(token,"/overview") as {profile:object;tasks:unknown};
- return decode({...data.profile,tasks:data.tasks,updates:[]});
+ const workspace=decode({...data.profile,tasks:data.tasks,updates:[]});
+ if(workspace.tasks!==data.tasks)throw new Error("Could not verify your cloud workspace. Try again.");
+ return workspace;
 }
 export async function signOut(token:string):Promise<void>{
  try{if(token){const t=await validToken(token);const r=await fetch(auth+"/logout",{method:"POST",signal:AbortSignal.timeout(15000),headers:{apikey:key,Authorization:"Bearer "+t}});if(!r.ok)throw new Error("Remote sign-out could not be confirmed.")}}
@@ -72,15 +76,6 @@ export async function register(email:string,password:string):Promise<string>{
  if(!r.ok){const body=await r.json().catch(()=>({}));const code=body.error_code||body.code||"";const messages:Record<string,string>={over_email_send_rate_limit:"Confirmation email limit reached. Please wait before trying again.",over_request_rate_limit:"Too many requests. Please try again later.",weak_password:"Choose a stronger password.",validation_failed:"Check your email address and password format.",signup_disabled:"Registration is currently disabled.",email_address_invalid:"Enter a valid email address."};throw new Error(messages[code]||(r.status===429?"Too many registration attempts. Please try again later.":"Registration failed ("+r.status+"). Please check your details or contact support."));}
  const data=await r.json();return data.access_token&&data.refresh_token?remember(data):"";
 }
-function oauth(provider:"google"|"azure"){
- const url=new URL(auth+"/authorize");url.searchParams.set("provider",provider);
- url.searchParams.set("redirect_to",window.location.origin+window.location.pathname);
- if(provider==="azure")url.searchParams.set("scopes","email");
- window.location.assign(url.href);
-}
-export function signInGoogle(){oauth("google")}
-export function signInMicrosoft(){oauth("azure")}
-
 // Store only an onboarding completion flag, scoped to the authenticated account.
 export function onboardingKey(token:string):string{try{const part=token.split(".")[1];if(!part)return "";const claims=JSON.parse(atob(part.replace(/-/g,"+").replace(/_/g,"/")));return typeof claims.sub==="string"?"evo.onboarding."+claims.sub:""}catch{return ""}}
 export function onboardingComplete(token:string):boolean{try{const k=onboardingKey(token);return !!k&&localStorage.getItem(k)==="1"}catch{return false}}

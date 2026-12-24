@@ -23,3 +23,11 @@ test('general goals fit cloud limits and distinguish revision',()=>{
   }
   assert.match(plan('biology exam').steps[0],/past question/)
 })
+test('follow-ups use actual progress and never invent tasks',async()=>{
+  const {studyRequest}=await import('../src/workspace/planner.ts')
+  const tasks=[{id:'a',title:'read',done:true},{id:'b',title:'solve',done:false}]
+  assert.equal(studyRequest("What's next?",tasks).taskId,'b')
+  assert.deepEqual(studyRequest('progress',tasks).steps,['solve'])
+  assert.deepEqual(studyRequest('done',[]).steps,[])
+  assert.equal(studyRequest('next generation biology',tasks),undefined)
+})
