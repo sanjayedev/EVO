@@ -77,3 +77,9 @@ async def save_plan(body: StudyPlan, uid: UUID = Depends(learner_id), db=Depends
             {"uid": uid, "id": uuid4(), "title": step.title})
         existing.add(step.title)
     return await overview(uid, db)
+
+@router.delete("/workspace", status_code=204)
+async def clear_workspace(uid: UUID = Depends(learner_id), db=Depends(connection)):
+    # One transaction, scoped to the authenticated learner.
+    await db.execute(text("DELETE FROM evo_private.tasks WHERE user_id=:uid"), {"uid": uid})
+    await db.execute(text("DELETE FROM evo_private.profiles WHERE user_id=:uid"), {"uid": uid})

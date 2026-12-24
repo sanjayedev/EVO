@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import "./styles.css";
 import { AndroidUpdate } from "./workspace/AndroidUpdate";
-import { Agent } from "./workspace/Agent";
+import { Agent, clearLocalChats } from "./workspace/Agent";
 import { ProfileForm } from "./workspace/ProfileForm";
 import { LearningLibrary } from "./workspace/LearningLibrary";
 import { Study } from "./workspace/Study";
@@ -107,7 +107,7 @@ function App() {
   const [guest,setGuestState]=useState(()=>{try{return sessionStorage.getItem("evo.demo")==="1"}catch{return false}});
   function setGuest(value:boolean){setGuestState(value);try{if(value)sessionStorage.setItem("evo.demo","1");else sessionStorage.removeItem("evo.demo")}catch{/* storage unavailable */}}
   if(!authReady)return <main className="access-screen" role="status" aria-live="polite">Restoring your session…</main>;
-  if(!connected&&!guest)return <Access clearError={clearError} busy={busy} error={error} login={login} createAccount={signup} onGuest={()=>setGuest(true)}/>;
+  if(!connected&&!guest)return <Access clearError={clearError} busy={busy} error={error} login={login} createAccount={signup} onGuest={()=>{clearError();setGuest(true)}}/>;
   if(connected&&!onboarded&&!state.level&&!state.goal)return <Onboarding busy={busy} error={error} onFinish={async(level,goal)=>{if(await setState(s=>({...s,level,goal})))finishOnboarding()}} onSkip={()=>finishOnboarding()}/>;
   return (
     <div className={`shell ${page==="Agent"?"agent-shell":"content-shell"}`}>
@@ -163,7 +163,7 @@ function App() {
               : page==="Profile"?"Your learning context and account.":""}
           </p>
           </>}
-          {page === "Agent" && <Agent key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={savePlan}/>}
+          {page === "Agent" && <Agent key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={savePlan} onComplete={id=>setState(s=>({...s,tasks:s.tasks.map(t=>t.id===id?{...t,done:true}:t)}))}/>}
           {page === "Overview" && (
             <>
               <div className="hubgrid">
@@ -333,10 +333,13 @@ function App() {
                 onClick={async () => {
                   if (
                     window.confirm(
-                      "Clear the current workspace profile, goal and tasks?",
+                      connected?"Clear your cloud profile, goal and tasks?":"Clear the local profile, goal, tasks and conversation history?",
                     )
                   ) {
-                    if(await setState(initial)){setDraft("");}
+                    if(await setState(initial)){
+                      setDraft("");
+                      if(!connected){try{clearLocalChats()}catch{window.alert("Browser storage blocked clearing the chat history.")}}
+                    }
                   }
                 }}
               >
