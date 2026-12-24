@@ -2,7 +2,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from .auth import learner_id
-from .schemas import Profile, Task, TaskCreate, TaskUpdate, Overview
+from .schemas import Profile, Task, TaskCreate, TaskUpdate, Overview, StudyPlan
 
 router = APIRouter(prefix="/api/v1")
 
@@ -58,3 +58,22 @@ async def overview(uid: UUID = Depends(learner_id), db=Depends(connection)):
     items = await read_tasks(db,uid)
     completed = sum(t.done for t in items)
     return Overview(profile=p,tasks=items,completed=completed,pending=len(items)-completed,next_task=next((t for t in items if not t.done),None))
+
+@router.post("/plans", response_model=Overview)
+async def save_plan(body: StudyPlan, uid: UUID = Depends(learner_id), db=Depends(connection)):
+    # Serialize retries per learner. Only update the goal, preserving profile edits.
+    await db.execute(text("""INSERT INTO evo_private.profiles
+        (user_id,name,level,goal,subjects,language,pace,style)
+        VALUES (:uid,'','',:goal,'','','','')
+        ON CONFLICT (user_id) DO UPDATE SET goal=EXCLUDED.goal"""),
+        {"uid": uid, "goal": body.goal})
+    existing = {item.title for item in await read_tasks(db, uid)}
+    for step in body.steps:
+        if step.title in existing:
+            continue
+        # now() is constant within a transaction. Preserve the recommended order.
+        await db.execute(text("""INSERT INTO evo_private.tasks
+            (id,user_id,title,done,created_at) VALUES (:id,:uid,:title,false,clock_timestamp())"""),
+            {"uid": uid, "id": uuid4(), "title": step.title})
+        existing.add(step.title)
+    return await overview(uid, db)
