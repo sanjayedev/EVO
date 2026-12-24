@@ -34,7 +34,7 @@ const nav = [
 type Page = (typeof nav)[number]["name"] | "Agent";
 const primaryNav = [{name:"Overview",icon:LayoutGrid},{name:"Agent",icon:Sparkles},{name:"Profile",icon:UserRound}] as const;
 function App() {
-  const { state, setState, error, clearError, busy, connected, authReady, login, signup, logout, refresh, onboarded, finishOnboarding } = useWorkspace();
+  const { state, setState, savePlan, error, clearError, busy, connected, authReady, login, signup, logout, refresh, onboarded, finishOnboarding } = useWorkspace();
   const [page, setPage] = useState<Page>("Agent");
   const [draft, setDraft] = useState("");
 
@@ -163,7 +163,7 @@ function App() {
               : page==="Profile"?"Your learning context and account.":""}
           </p>
           </>}
-          {page === "Agent" && <Agent key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={(goal,titles)=>setState(s=>({...s,goal,tasks:[...s.tasks,...titles.filter(title=>!s.tasks.some(t=>t.title===title)).map(title=>({id:crypto.randomUUID(),title,done:false}))]}))}/>}
+          {page === "Agent" && <Agent key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={savePlan}/>}
           {page === "Overview" && (
             <>
               <div className="hubgrid">
@@ -226,7 +226,7 @@ function App() {
                     {next
                       ? next.title
                       : state.goal
-                        ? "Break your goal into steps"
+                        ? "Review your progress"
                         : "Choose your direction"}
                   </h2>
                   <p>
@@ -234,7 +234,7 @@ function App() {
                       ? "Your first unfinished task, based on your own action queue."
                       : state.goal
                         ? "Add a small action you can complete."
-                        : "Start by saving a learning goal above."}
+                        : "Tell EVO what you want to learn."}
                   </p>
                   {next && <button className="primary" disabled={busy} onClick={()=>void setState(s=>({...s,tasks:s.tasks.map(t=>t.id===next.id?{...t,done:true}:t)}))}>Mark complete <CircleCheck size={16}/></button>}
                   <button
@@ -302,7 +302,7 @@ function App() {
               <p>{state.goal || "No goal set yet."}</p>
               <button className="primary" onClick={()=>setPage("Agent")}>Plan with EVO <ArrowUpRight size={16}/></button>
               <p>
-                Your saved tasks form the steps towards your learning goal.
+                All saved steps across your goals, in the order you added them.
               </p>
               {state.tasks.length>0 && <ol>{state.tasks.map(t=><li key={t.id}><span className={t.done?"finished":""}>{t.title}</span> — {t.done?"Completed":"Pending"}</li>)}</ol>}
               <button className="secondary" onClick={() => setPage("Tasks")}>

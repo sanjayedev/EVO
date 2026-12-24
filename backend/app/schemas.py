@@ -30,3 +30,8 @@ class Overview(BaseModel):
     completed: int
     pending: int
     next_task: Task | None
+
+class StudyPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    goal: str = Field(min_length=1, max_length=240)
+    steps: list[TaskCreate] = Field(min_length=1, max_length=8)

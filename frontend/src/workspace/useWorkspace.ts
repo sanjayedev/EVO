@@ -29,6 +29,16 @@ export function useWorkspace(){
  commit({...await readCloud(t),updates:next.updates});
  }catch(e){try{commit(await readCloud(t))}catch{/* retain last confirmed state */}throw e}
  })}
+ function savePlan(goal:string,titles:string[]){
+   if(!session.current)return setState(s=>({...s,goal,tasks:[...s.tasks,
+     ...titles.filter(title=>!s.tasks.some(t=>t.title===title)).map(title=>({id:crypto.randomUUID(),title,done:false}))]}));
+   return run(async()=>{
+     const data=await request(session.current,"/plans","POST",{goal,steps:titles.map(title=>({title}))}) as {profile:object;tasks:unknown};
+     const next=decode({...data.profile,tasks:data.tasks});
+     if(next===initial)throw new Error("Unable to confirm plan. Refresh your workspace.");
+     commit(transition(current.current,next,new Date().toISOString()));
+   });
+ }
  useEffect(()=>{let active=true;
   void (async()=>{const callback=takeOAuthCallback();try{
    const token=callback.token||await restoreSession();
@@ -42,5 +52,5 @@ export function useWorkspace(){
  async function signup(email:string,password:string):Promise<"connected"|"verify"|"failed">{let result:"connected"|"verify"="verify";const ok=await run(async()=>{const t=await register(email,password);if(t){const w=await readCloud(t);session.current=t;commit(w);setOnboarded(onboardingComplete(t));setConnected(true);result="connected"}});return ok?result:"failed"}
  async function logout(){await run(async()=>{try{await signOut(session.current)}finally{session.current="";setOnboarded(false);setConnected(false);commit(load())}})}
  async function refresh(){await run(async()=>{if(session.current)commit(await readCloud(session.current))})}
- return {state,setState,error,clearError:()=>setError(""),busy,connected,authReady,login,signup,logout,refresh,onboarded,finishOnboarding};
+ return {state,setState,savePlan,error,clearError:()=>setError(""),busy,connected,authReady,login,signup,logout,refresh,onboarded,finishOnboarding};
 }

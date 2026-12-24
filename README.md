@@ -4,6 +4,20 @@
 
 EVO is a student-first AI learning platform designed to understand where a learner is today, where they want to go, and how they can get there.
 
+## Try the learning loop in one minute
+
+1. Choose **Try demo** and enter **Python** in Agent.
+2. Pick **8**. EVO explains why printing a value differs from returning it, then recommends a small experiment.
+3. Enter **Python** again and choose **None**. Compare the suggested boundary tests with the earlier exercise.
+4. Save the plan, open the roadmap and complete a task. Reload to check that your progress survives.
+5. Try **SQL in 15 minutes** for a single focused exercise.
+
+The planner uses deterministic rules. Each of Python, SQL, JavaScript and algebra has one diagnostic question. Other goals use a general practice cycle. One answer changes the recommendation for that turn only. It does not establish mastery.
+
+Cloud saves use `POST /api/v1/plans`. Deploy the backend first. A profile goal and any new steps commit together. Retrying skips existing titles, including completed steps.
+
+Run `node --test tests/*.mjs` and `npm run build` in frontend with Node 24. For the transaction test, install the backend requirements and aiosqlite, then run `python -m unittest discover -s tests` in backend.
+
 ## Why EVO?
 
 Access to information is not enough. Learners also need to understand their current abilities, identify gaps, choose meaningful goals, and decide what to do next. A static curriculum or a single AI-generated answer cannot fully address this evolving journey.
@@ -181,7 +195,7 @@ Both may share model integrations and reusable backend infrastructure, while ret
 
 ## Project status
 
-EVO is in pre-alpha. The React workspace, local demo, FastAPI profile/task API and PostgreSQL schema are implemented. GitHub Pages deployment is active. Cloud authentication requires end-to-end validation. The Agent currently creates study tasks; model integration, adaptive learning, persistent conversations and intelligent memory remain planned.
+EVO is in pre-alpha. The React workspace, local demo, FastAPI profile/task API and PostgreSQL schema are implemented. GitHub Pages deployment is active. Cloud authentication requires end-to-end validation. The Agent offers guided checks and study tasks. Model integration, persistent cloud conversations and long-term adaptation remain planned.
 
 ## Long-term vision
 
