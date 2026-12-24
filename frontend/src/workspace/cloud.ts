@@ -1,6 +1,6 @@
 import {decode,type Workspace} from "./model";
 const auth="https://hxyqdamzhuenzpzgjoza.supabase.co/auth/v1";
-const api="https://evo-bbm9.onrender.com/api/v1";
+const api=new URL("/rest/v1/rpc/evo_workspace",auth);
 const key="sb_publishable_3WXxc6WeMF7IsBhdv_1SNA__ruriRLo";
 const storageKey="evo.auth.session.v1";
 type Tokens={access_token:string;refresh_token:string;expires_in?:number};
@@ -55,7 +55,12 @@ export async function restoreSession():Promise<string>{
  return validToken();
 }
 export async function request(token:string,path:string,method="GET",body?:unknown):Promise<unknown>{
- const send=(bearer:string)=>fetch(api+path,{signal:AbortSignal.timeout(90000),method,headers:{"Authorization":"Bearer "+bearer,"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const taskId=path.startsWith("/tasks/")?path.slice(7):"";
+ const action=method+" "+(taskId?"/tasks":path);
+ const payload=taskId?{...(body as object),id:taskId}:body??{};
+ const send=(bearer:string)=>fetch(api,{signal:AbortSignal.timeout(20000),method:"POST",
+   headers:{apikey:key,Authorization:"Bearer "+bearer,"Content-Type":"application/json"},
+   body:JSON.stringify({action,payload})});
  let r=await send(await validToken(token));
  if(r.status===401&&existing())r=await send(await renew());
  if(!r.ok)throw new Error("Cloud request failed ("+r.status+")."+(r.status===401?" Please sign in again.":""));
