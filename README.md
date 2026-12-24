@@ -12,9 +12,11 @@ EVO is a student-first AI learning platform designed to understand where a learn
 4. Save the plan, open the roadmap and complete a task. Reload to check that your progress survives.
 5. Try **SQL in 15 minutes** for a single focused exercise.
 
-The planner uses deterministic rules. Each of Python, SQL, JavaScript and algebra has one diagnostic question. Other goals use a general practice cycle. One answer changes the recommendation for that turn only. It does not establish mastery.
+The planner uses deterministic rules. Python, SQL, JavaScript and algebra each have a starting check and a follow-up. Finish a practice, challenge or explanation task and ask about the same subject again. Completion is self-reported. Other subjects get a general practice cycle.
 
-Cloud saves use `POST /api/v1/plans`. Deploy the backend first. A profile goal and any new steps commit together. Retrying skips existing titles, including completed steps.
+The web client uses Supabase Auth and the authenticated `evo_workspace` PostgreSQL function. A profile goal and new steps commit together. The FastAPI implementation is separate. See backend/migrations for the workspace function and row policies.
+
+Password recovery uses the Supabase Auth SDK with PKCE. Allow the deployed /EVO/ callback with the recover=1 query in Supabase. Test with a designated account in the same browser that requested the link. Before release, confirm email delivery, expiry, and sign-in with the updated password.
 
 Run `node --test tests/*.mjs` and `npm run build` in frontend with Node 24. For the transaction test, install the backend requirements and aiosqlite, then run `python -m unittest discover -s tests` in backend.
 
