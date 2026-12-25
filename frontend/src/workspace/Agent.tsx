@@ -1,4 +1,5 @@
-import { plan, studyRequest, hasPriorPractice } from "./planner";
+import { explain, tutorReady } from "./tutor";
+import { reviewQueue, plan, studyRequest, hasPriorPractice } from "./planner";
 import { useState, useEffect, useRef } from "react";
 import { Orbit, ArrowUp, SquarePen, History, Trash2, X } from "lucide-react";
 import type { Workspace } from "./model";
@@ -8,7 +9,9 @@ type Turn = {
   prompt: string;
   followUp?: boolean;
   taskId?: string;
+  ai?: boolean;
   answer?: number;
+  answeredAt?: number;
   reason?: string;
   steps: string[];
   status: "response" | "check" | "proposed" | "saved" | "discarded";
@@ -22,40 +25,45 @@ function load(local: boolean): Chat[] {
   if (!local) return [];
   try {
     const data = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(data)
-      ? data.filter(
-          (c) =>
-            typeof c?.id === "string" &&
-            Array.isArray(c.turns) &&
-            c.turns.every(
-              (t: Turn) =>
-                typeof t?.id === "string" &&
-                typeof t.prompt === "string" &&
-                Array.isArray(t.steps) &&
-                t.steps.every((s) => typeof s === "string") &&
-                (t.reason === undefined || typeof t.reason === "string") &&
-                [
-                  "response",
-                  "check",
-                  "proposed",
-                  "saved",
-                  "discarded",
-                ].includes(t.status),
-            ),
-        )
-      : [];
+    return parseChats(data);
   } catch {
     return [];
   }
 }
+function parseChats(data: unknown): Chat[] {
+  return Array.isArray(data)
+    ? data.filter(
+        (c) =>
+          typeof c?.id === "string" &&
+          Array.isArray(c.turns) &&
+          c.turns.every(
+            (t: Turn) =>
+              typeof t?.id === "string" &&
+              typeof t.prompt === "string" &&
+              Array.isArray(t.steps) &&
+              t.steps.every((s) => typeof s === "string") &&
+              (t.answer === undefined || [0, 1, 2].includes(t.answer)) &&
+              (t.answeredAt === undefined ||
+                Number.isSafeInteger(t.answeredAt)) &&
+              (t.followUp === undefined || typeof t.followUp === "boolean") &&
+              (t.reason === undefined || typeof t.reason === "string") &&
+              ["response", "check", "proposed", "saved", "discarded"].includes(
+                t.status,
+              ),
+          ),
+      )
+    : [];
+}
 export function Agent({
+  historyRequest,
   state,
-  busy,
+  busy: workspaceBusy,
   local,
   onComplete,
   onNavigate,
   onPlan,
 }: {
+  historyRequest: (method: string, body?: unknown) => Promise<unknown>;
   state: Workspace;
   busy: boolean;
   local: boolean;
@@ -68,6 +76,60 @@ export function Agent({
     [topic, setTopic] = useState(""),
     [history, setHistory] = useState(false),
     [notice, setNotice] = useState("");
+  const [revision, setRevision] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(!local);
+  const [syncError, setSyncError] = useState("");
+  const [loaded, setLoaded] = useState(local);
+  const [canAsk, setCanAsk] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    void tutorReady().then(setCanAsk);
+    return () => controller.current?.abort();
+  }, []);
+  const busy = workspaceBusy || syncing || thinking;
+  async function sync(method: string, data: Chat[] = chats) {
+    setSyncing(true);
+    try {
+      const result = (await historyRequest(
+        method,
+        method === "GET"
+          ? undefined
+          : { revision, chats: method === "PUT" ? data : [] },
+      )) as { revision: string | null; chats?: unknown };
+      if (result.revision !== null && typeof result.revision !== "string")
+        throw Error();
+      if (method === "GET") {
+        const incoming = parseChats(result.chats);
+        if (
+          !Array.isArray(result.chats) ||
+          incoming.length !== result.chats.length
+        )
+          throw Error();
+        setChats(incoming);
+        setActive(incoming[0]?.id || "");
+      }
+      if (method === "DELETE") {
+        setChats([]);
+        setActive("");
+      }
+      setRevision(result.revision);
+      setLoaded(true);
+      setSyncError("");
+    } catch {
+      setSyncError(
+        method === "GET"
+          ? "History unavailable. New chats are temporary."
+          : "History could not sync. Retry or reload before leaving. Another device may have saved changes.",
+      );
+    } finally {
+      setSyncing(false);
+    }
+  }
+  useEffect(() => {
+    if (!local) void sync("GET");
+  }, [local]);
   const chat = chats.find((c) => c.id === active);
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -77,6 +139,7 @@ export function Agent({
   function save(next: Chat[]) {
     setNotice("");
     setChats(next);
+    if (!local && revision) void sync("PUT", next);
     if (local) {
       try {
         localStorage.setItem(key, JSON.stringify(next));
@@ -93,12 +156,63 @@ export function Agent({
       })),
     );
   }
-  function propose() {
-    const prompt = topic.trim();
+  async function propose() {
+    let prompt = topic.trim();
     if (!prompt || busy) return;
-    const followUp = hasPriorPractice(prompt, state.tasks);
+    if (ask) {
+      setThinking(true);
+      const abort = new AbortController();
+      controller.current = abort;
+      const timer = setTimeout(() => abort.abort(), 45000);
+      try {
+        const reason = await explain(prompt, chat?.turns ?? [], abort.signal);
+        if (abort.signal.aborted) return;
+        const turn: Turn = {
+          id: crypto.randomUUID(),
+          prompt,
+          ai: true,
+          reason,
+          steps: [],
+          status: "response",
+        };
+        const id = active || crypto.randomUUID();
+        save(
+          chat
+            ? chats.map((c) =>
+                c.id === id ? { ...c, turns: [...c.turns, turn] } : c,
+              )
+            : [{ id, turns: [turn] }, ...chats],
+        );
+        setActive(id);
+        setTopic("");
+      } catch {
+        setNotice("Local tutor stopped. Retry or switch to Planner.");
+      } finally {
+        clearTimeout(timer);
+        controller.current = null;
+        setThinking(false);
+      }
+      return;
+    }
+    const reviewing = /^(review|revision|revise|review now)[.!?]?$/i.test(
+      prompt,
+    );
+    const queue = reviewing ? reviewQueue(chats) : null;
+    const due = queue?.due[0];
+    if (due) prompt = due.prompt;
+    const followUp = due?.followUp ?? hasPriorPractice(prompt, state.tasks);
     const { steps, reason, options } = plan(prompt, undefined, followUp);
-    const reply = studyRequest(prompt, state.tasks);
+    const reply =
+      queue && !due
+        ? {
+            reason: queue.ordered.length
+              ? "No reviews due. Your next checks:"
+              : "Answer a Python, SQL, algebra or JavaScript check to schedule your first review.",
+            steps: queue.ordered
+              .slice(0, 4)
+              .map((x) => x.prompt + " · " + new Date(x.due).toLocaleString()),
+          }
+        : studyRequest(prompt, state.tasks);
     const turn: Turn = reply
       ? { id: crypto.randomUUID(), prompt, ...reply, status: "response" }
       : {
@@ -127,7 +241,14 @@ export function Agent({
         ...c,
         turns: c.turns.map((t) =>
           t.id === turn.id
-            ? { ...t, answer, reason, steps, status: "proposed" as const }
+            ? {
+                ...t,
+                answer,
+                answeredAt: Date.now(),
+                reason,
+                steps,
+                status: "proposed" as const,
+              }
             : t,
         ),
       })),
@@ -138,7 +259,21 @@ export function Agent({
       <div className="agent-welcome">
         <div className="agent-toolbar">
           <span className="agent-mode">
-            EVO <small> / Planner</small>
+            EVO <small> / {ask ? "Tutor" : "Planner"}</small>
+            {canAsk && (
+              <button
+                type="button"
+                className="access-link"
+                disabled={busy}
+                onClick={() => {
+                  setAsk(!ask);
+                  setTopic("");
+                  setNotice("");
+                }}
+              >
+                {ask ? "Use planner" : "Ask on device"}
+              </button>
+            )}
           </span>
           <div>
             <button
@@ -179,8 +314,37 @@ export function Agent({
               </button>
             </div>
             <small>
-              {local ? "On this device" : "Temporary while Agent is open"}
+              {local
+                ? "On this device"
+                : revision
+                  ? "Synced with your account"
+                  : "Temporary while Agent is open"}
             </small>
+            {!local && loaded && (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (revision) {
+                    if (
+                      window.confirm(
+                        "Delete synced conversations on all devices and turn off sync? Saved tasks will remain.",
+                      )
+                    )
+                      void sync("DELETE");
+                  } else if (
+                    window.confirm(
+                      "Save existing and future chats to your EVO account across devices?",
+                    )
+                  )
+                    void sync("PUT");
+                }}
+              >
+                {revision
+                  ? "Delete chats & stop sync"
+                  : "Sync chats across devices"}
+              </button>
+            )}
             {!chats.length && <p>No conversations yet.</p>}
             {chats.map((c) => (
               <div className="agent-history-row" key={c.id}>
@@ -234,7 +398,7 @@ export function Agent({
                 <div className="agent-answer">
                   <Orbit size={22} strokeWidth={1.4} />
                   <div>
-                    <strong>EVO</strong>
+                    <strong>{t.ai ? "EVO · On-device AI" : "EVO"}</strong>
                     {t.answer !== undefined && (
                       <p>
                         {plan(t.prompt, undefined, t.followUp).reason} Your
@@ -246,7 +410,9 @@ export function Agent({
                         }
                       </p>
                     )}
-                    <p>{t.reason || "Your study plan"}</p>
+                    <p style={{ whiteSpace: "pre-wrap" }}>
+                      {t.reason || "Your study plan"}
+                    </p>
                     <ol>
                       {t.steps.map((s) => (
                         <li key={s}>{t.reason ? s : s.split(" — ")[0]}</li>
@@ -353,7 +519,12 @@ export function Agent({
           >
             <textarea
               aria-label="Learning goal"
-              placeholder="Try “I have 15 minutes for Python”"
+              readOnly={thinking}
+              placeholder={
+                ask
+                  ? "Ask a study question"
+                  : "Try “I have 15 minutes for Python”"
+              }
               rows={2}
               maxLength={120}
               value={topic}
@@ -370,7 +541,17 @@ export function Agent({
               }}
             />
             <div className="composer-footer">
-              <small>Learning plan</small>
+              {thinking ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => controller.current?.abort()}
+                >
+                  Stop
+                </button>
+              ) : (
+                <small>{ask ? "On-device tutor" : "Learning plan"}</small>
+              )}
               <button
                 className="primary"
                 aria-label="Send learning goal"
@@ -381,8 +562,39 @@ export function Agent({
             </div>
           </form>
           <p className="agent-disclosure">
-            Try Python, SQL, JavaScript or algebra · Ask “next” or “progress”
+            {ask
+              ? "On-device answers can be wrong. Check important facts."
+              : "Try Python, SQL, JavaScript or algebra · Ask “next”, “progress” or “review”"}
           </p>
+          {syncError && (
+            <div role="alert">
+              {syncError}
+              {loaded && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void sync("PUT")}
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    !chats.length ||
+                    window.confirm(
+                      "Replace this tab’s chats with the latest cloud copy?",
+                    )
+                  )
+                    void sync("GET");
+                }}
+              >
+                Reload history
+              </button>
+            </div>
+          )}
           {notice && <p role="status">{notice}</p>}
         </div>
       </div>

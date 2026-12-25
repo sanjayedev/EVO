@@ -60,3 +60,19 @@ test("completed practice changes checks for that subject only", async () => {
     assert.ok(plan(goal, next, true).steps.every((step) => step.length <= 180));
   }
 });
+test("review prioritizes errors and replaces stale attempts across chats", async () => {
+  const { reviewQueue } = await import("../src/workspace/planner.ts");
+  const old = { prompt: "Python", answer: 0, answeredAt: 1000 };
+  const recent = { prompt: "Python", answer: 1, answeredAt: 3000 };
+  const sql = { prompt: "SQL", answer: 0, answeredAt: 2000 };
+  const chats = [{ turns: [recent, sql] }, { turns: [old] }];
+  assert.equal(reviewQueue(chats, 601999).due.length, 0);
+  const result = reviewQueue(chats, 602000);
+  assert.deepEqual(
+    result.due.map((t) => t.prompt),
+    ["SQL"],
+  );
+  assert.equal(result.ordered.length, 2);
+  assert.equal(result.ordered[1].followUp, true);
+  assert.equal(reviewQueue([], Infinity).ordered.length, 0);
+});

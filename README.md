@@ -197,7 +197,19 @@ Both may share model integrations and reusable backend infrastructure, while ret
 
 ## Project status
 
-EVO is in pre-alpha. The React workspace, local demo, FastAPI profile/task API and PostgreSQL schema are implemented. GitHub Pages deployment is active. Cloud authentication requires end-to-end validation. The Agent offers guided checks and study tasks. Model integration, persistent cloud conversations and long-term adaptation remain planned.
+EVO is in beta. The web app uses Supabase for accounts, learning tasks and optional conversation history. Real email recovery, native on-device model performance and physical Android release testing remain release checks.
+
+### Review and continuity
+
+Type **review** in Planner. An incorrect answer schedules another attempt in ten minutes. A correct answer schedules a follow-up in two days, or seven days after consecutive correct answers. These are practice intervals, not mastery estimates. Removing a conversation removes its review evidence.
+
+Signed-in learners can enable **Sync chats across devices** in Agent history. This uploads the current chats and future messages, including tutor answers. History refreshes on opening Agent. A revision check rejects stale writes. Deleting synced history disables sync and leaves saved tasks intact. The account history limit is 100 conversations or 1 MiB of serialized JSON. Demo chat history stays in the current browser.
+
+**Ask on device** appears only when the browser reports a ready LanguageModel. It uses up to three prior turns and cannot edit tasks. The planner works independently without that model. Generated explanations need verification.
+
+Use Profile → Manage context to export profile, goal, task and activity data. Restore a JSON export in local mode. Chat messages and credentials are excluded.
+
+Apply backend/migrations/20261226_history.sql after the workspace migration. The history RPC runs as the authenticated caller with row-level policies. The local fallback screen records the time of a rendering failure in session storage. There is no external telemetry.
 
 ## Long-term vision
 

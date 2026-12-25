@@ -159,16 +159,21 @@ export async function request(
   const action = method + " " + (taskId ? "/tasks" : path);
   const payload = taskId ? { ...(body as object), id: taskId } : (body ?? {});
   const send = (bearer: string) =>
-    fetch(api, {
-      signal: AbortSignal.timeout(20000),
-      method: "POST",
-      headers: {
-        apikey: key,
-        Authorization: "Bearer " + bearer,
-        "Content-Type": "application/json",
+    fetch(
+      path === "/history" || action === "DELETE /workspace"
+        ? new URL("evo_history", api)
+        : api,
+      {
+        signal: AbortSignal.timeout(20000),
+        method: "POST",
+        headers: {
+          apikey: key,
+          Authorization: "Bearer " + bearer,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action, payload }),
       },
-      body: JSON.stringify({ action, payload }),
-    });
+    );
   let r = await send(await validToken(token));
   if (r.status === 401 && existing()) r = await send(await renew());
   if (!r.ok)
