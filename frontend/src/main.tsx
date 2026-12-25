@@ -1,3 +1,4 @@
+import {Recovery,recoveryLink} from "./workspace/Recovery";
 import { useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -355,4 +356,4 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<><App /><AndroidUpdate /></>);
+createRoot(document.getElementById("root")!).render(recoveryLink?<Recovery/>:<><App /><AndroidUpdate /></>);
