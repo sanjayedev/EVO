@@ -233,3 +233,49 @@ export function studyRequest(
   }
   return undefined;
 }
+
+type Attempt = {
+  prompt: string;
+  answer?: number;
+  answeredAt?: number;
+  followUp?: boolean;
+};
+export function reviewQueue(
+  chats: readonly { turns: Attempt[] }[],
+  now = Date.now(),
+) {
+  const names = ["Python", "SQL", "Algebra", "JavaScript"];
+  const latest = new Map<
+    number,
+    {
+      prompt: string;
+      time: number;
+      due: number;
+      correct: boolean;
+      followUp: boolean;
+    }
+  >();
+  const turns = chats
+    .flatMap((c) => c.turns)
+    .filter((t) => t.answeredAt && t.answer !== undefined)
+    .sort((a, b) => a.answeredAt! - b.answeredAt!);
+  for (const turn of turns) {
+    const index = tracks.findIndex((t) => t.match.test(turn.prompt));
+    const track = (turn.followUp ? followUps : tracks)[index];
+    const prompt = names[index];
+    if (!track || !prompt || !turn.answeredAt) continue;
+    const correct = turn.answer === track.correct;
+    const delay = correct
+      ? (latest.get(index)?.correct ? 7 : 2) * 86400000
+      : 600000;
+    latest.set(index, {
+      prompt,
+      time: turn.answeredAt,
+      due: turn.answeredAt + delay,
+      correct,
+      followUp: correct ? !turn.followUp : !!turn.followUp,
+    });
+  }
+  const ordered = [...latest.values()].sort((a, b) => a.due - b.due);
+  return { ordered, due: ordered.filter((x) => x.due <= now) };
+}

@@ -1,3 +1,5 @@
+import {AppBoundary} from "./workspace/AppBoundary";
+import {Backup} from "./workspace/Backup";
 import {Recovery,recoveryLink} from "./workspace/Recovery";
 import { useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -35,7 +37,7 @@ const nav = [
 type Page = (typeof nav)[number]["name"] | "Agent";
 const primaryNav = [{name:"Overview",icon:LayoutGrid},{name:"Agent",icon:Sparkles},{name:"Profile",icon:UserRound}] as const;
 function App() {
-  const { state, setState, savePlan, error, clearError, busy, connected, authReady, login, signup, logout, refresh, onboarded, finishOnboarding } = useWorkspace();
+  const { historyRequest, state, setState, savePlan, error, clearError, busy, connected, authReady, login, signup, logout, refresh, onboarded, finishOnboarding } = useWorkspace();
   const [page, setPage] = useState<Page>("Agent");
   const [draft, setDraft] = useState("");
 
@@ -164,7 +166,7 @@ function App() {
               : page==="Profile"?"Your learning context and account.":""}
           </p>
           </>}
-          {page === "Agent" && <Agent key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={savePlan} onComplete={id=>setState(s=>({...s,tasks:s.tasks.map(t=>t.id===id?{...t,done:true}:t)}))}/>}
+          {page === "Agent" && <Agent historyRequest={historyRequest} key={connected?"cloud":"demo"} local={!connected} state={state} busy={busy} onNavigate={setPage} onPlan={savePlan} onComplete={id=>setState(s=>({...s,tasks:s.tasks.map(t=>t.id===id?{...t,done:true}:t)}))}/>}
           {page === "Overview" && (
             <>
               <div className="hubgrid">
@@ -318,23 +320,23 @@ function App() {
           )}
           {page === "Profile" && <div className="profile-layout">
             <ProfileForm key={`${connected}:${state.name}:${state.level}:${state.subjects}:${state.language}:${state.pace}:${state.style}`} state={state} busy={busy} save={profile=>setState(s=>({...s,...profile}))}/>
-            <section className="panel profile"><h2>Memory & privacy</h2><p>Review or clear your saved learning context. AI memory is not connected yet.</p><button className="secondary" onClick={()=>setPage("Memory")}>Manage context <ArrowRight size={16}/></button></section>
+            <section className="panel profile"><h2>Memory & privacy</h2><p>Review or clear your saved learning context. Manage chat sync in Agent history.</p><button className="secondary" onClick={()=>setPage("Memory")}>Manage context <ArrowRight size={16}/></button></section>
             <section className="panel profile"><h2>Account</h2><p>{connected?"Cloud workspace":"Guest workspace"}</p>{connected?<><button className="secondary" disabled={busy} onClick={()=>void refresh()}>Refresh workspace</button><button className="secondary" disabled={busy} onClick={async()=>{await logout();setGuest(false);setPage("Agent")}}>Sign out</button></>:<button className="secondary" onClick={()=>{setGuest(false);setPage("Agent")}}>Sign in</button>}</section>
           </div>}
           {page === "Memory" && (
             <section className="panel">
               <h2>Workspace context</h2>
               <p>
-                {connected ? "Your profile, goal and tasks are stored in your cloud account." : "Your profile, goal and tasks are stored on this device."} AI memory is not enabled.
+                {connected ? "Your profile, goal and tasks are stored in your cloud account." : "Your profile, goal and tasks are stored on this device."} Type review in Agent to revisit answers. Enable sync in conversation history to keep answers across devices.
               </p>
-              <button className="secondary" disabled={busy} onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="evo-workspace.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export workspace</button>
+              <Backup state={state} local={!connected} busy={busy} save={data=>setState(data)}/>
               <button
                 className="secondary"
                 disabled={busy}
                 onClick={async () => {
                   if (
                     window.confirm(
-                      connected?"Clear your cloud profile, goal and tasks?":"Clear the local profile, goal, tasks and conversation history?",
+                      connected?"Clear your cloud profile, goal, tasks and synced conversations?":"Clear the local profile, goal, tasks and conversation history?",
                     )
                   ) {
                     if(await setState(initial)){
@@ -356,4 +358,4 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(recoveryLink?<Recovery/>:<><App /><AndroidUpdate /></>);
+createRoot(document.getElementById("root")!).render(<AppBoundary>{recoveryLink?<Recovery/>:<><App /><AndroidUpdate /></>}</AppBoundary>);
