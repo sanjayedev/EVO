@@ -4,6 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#101012" />
+    <script>
+      // A cached Pages document can point to an asset removed by a newer build.
+      window.addEventListener("error", function (event) {
+        const tag = event.target;
+        if (!(tag instanceof HTMLScriptElement && tag.type === "module") &&
+            !(tag instanceof HTMLLinkElement && tag.rel === "stylesheet")) return;
+        const url = new URL(location.href);
+        if (url.protocol !== "https:" || url.hostname !== "sanjayedev.github.io") return;
+        if (!url.searchParams.has("evo_retry")) {
+          url.searchParams.set("evo_retry", Date.now().toString());
+          location.replace(url.href);
+        } else {
+          const showError = () => {
+            const root = document.getElementById("root");
+            if (root && !root.hasChildNodes()) {
+              root.textContent = "EVO couldn’t load. Check your connection and reload the page.";
+            }
+          };
+          if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", showError);
+          else showError();
+        }
+      }, true);
+    </script>
     <title>EVO — Learning workspace</title>
   </head>
   <body>
