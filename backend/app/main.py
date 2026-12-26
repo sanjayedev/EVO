@@ -4,6 +4,7 @@ import os
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 from .workspace import router
 from sqlalchemy.engine import make_url
@@ -32,6 +33,10 @@ app.add_middleware(CORSMiddleware,
     allow_origins=["https://sanjayedev.github.io", "http://localhost:5173", "https://localhost"],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "Authorization"])
 app.include_router(router)
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def web_home():
+    return RedirectResponse("https://sanjayedev.github.io/EVO/", status_code=302)
 
 @app.get("/health")
 async def health():
