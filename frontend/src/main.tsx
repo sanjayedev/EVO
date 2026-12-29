@@ -28,7 +28,9 @@ import {
 } from "./workspace/Agent";
 import { ProfileForm } from "./workspace/ProfileForm";
 import { practiceForTask } from "./workspace/planner";
-import { LearningLibrary, clearLibrary } from "./workspace/LearningLibrary";
+import { StudyDesk, Syllabus } from "./workspace/StudyDesk";
+import { useLibrary, clearLibrary } from "./workspace/useLibrary";
+import { LearningLibrary } from "./workspace/LearningLibrary";
 import { Study } from "./workspace/Study";
 import { Access, Onboarding } from "./workspace/Access";
 import { useWorkspace, initial } from "./workspace/useWorkspace";
@@ -49,6 +51,7 @@ const primaryNav = [
 function App() {
   const {
     historyRequest,
+    libraryRequest,
     state,
     setState,
     savePlan,
@@ -68,9 +71,23 @@ function App() {
   const agent = useRef<AgentHandle>(null);
   const [review, setReview] = useState<Review>({ ordered: [], due: [] });
   const [generation, reset] = useState(0);
-  const [recall, setRecall] = useState(false);
+  const [studyTab, setStudyTab] = useState("Library");
+  const [selected, select] = useState("");
+  const library = useLibrary(connected, libraryRequest, generation, authReady);
+  function material(id: string) {
+    select(id);
+    setStudyTab("Materials");
+    setPage("Learn");
+  }
+  const sessionKey = String(connected) + generation;
   const [draft, setDraft] = useState("");
 
+  const dueSources = library.entries.filter(
+    (e) =>
+      e.kind === "note" &&
+      Object.values(e.results ?? {}).some((r) => r.due <= Date.now()),
+  );
+  const dueCount = review.due.length + dueSources.length;
   const completed = state.tasks.filter((t) => t.done).length;
   const next = state.tasks.find((t) => !t.done);
   const practice = next && practiceForTask(next.title);
@@ -83,7 +100,8 @@ function App() {
   }, [page]);
   function resetSession() {
     reset((n) => n + 1);
-    setRecall(false);
+    setStudyTab("Library");
+    select("");
     setDraft("");
     setFilter("all");
     setReview({ ordered: [], due: [] });
@@ -332,6 +350,10 @@ function App() {
           )}
           <div hidden={page !== "Agent"} className="chat-host">
             <Agent
+              onMaterial={(id) => material(id || "")}
+              sources={library.entries.filter(
+                (e) => e.kind === "note" && e.body,
+              )}
               ref={agent}
               visible={page === "Agent"}
               onReview={setReview}
@@ -406,7 +428,8 @@ function App() {
                       <button
                         className="secondary"
                         onClick={() => {
-                          setRecall(false);
+                          setStudyTab("Library");
+                          select("");
                           setPage("Learn");
                         }}
                       >
@@ -433,9 +456,7 @@ function App() {
                   [
                     {
                       label: "Study",
-                      value: connected
-                        ? "Recall & practice"
-                        : "Notes & deadlines",
+                      value: "Notes & deadlines",
                       page: "Learn",
                       icon: BookOpen,
                     },
@@ -453,9 +474,13 @@ function App() {
                     },
                     {
                       label: "Review",
-                      value: review.due.length
-                        ? review.due.length + " due now"
-                        : review.ordered.length + " scheduled",
+                      value: dueCount
+                        ? dueCount + " due now"
+                        : review.ordered.length +
+                          library.entries.filter(
+                            (e) => e.kind === "note" && e.results,
+                          ).length +
+                          " scheduled",
                       page: "Agent",
                       icon: Brain,
                     },
@@ -465,7 +490,11 @@ function App() {
                     className="hubtile"
                     key={label}
                     onClick={() =>
-                      target === "Agent" ? study("review") : setPage(target)
+                      target === "Agent"
+                        ? dueSources[0]
+                          ? material(dueSources[0].id)
+                          : study("review")
+                        : setPage(target)
                     }
                   >
                     <Icon size={19} />
@@ -479,7 +508,33 @@ function App() {
                 <section className="panel review-panel">
                   <div className="eyebrow">PRACTICE</div>
                   <h2>Review schedule</h2>
-                  {review.ordered.length === 0 ? (
+                  {library.entries
+                    .filter((e) => e.kind === "note" && e.results)
+                    .map((e) => {
+                      const items = Object.values(e.results ?? {});
+                      const missed = items.filter((r) => !r.streak).length;
+                      const due = items.some((r) => r.due <= Date.now());
+                      return (
+                        <button
+                          key={e.id}
+                          className="review-row"
+                          onClick={() => material(e.id)}
+                        >
+                          <span>
+                            {e.title}
+                            <small>
+                              {missed
+                                ? missed + " to revisit"
+                                : items.length + " answered"}
+                            </small>
+                          </span>
+                          <span>{due ? "Due now" : "Practise"}</span>
+                          <ArrowUpRight size={15} />
+                        </button>
+                      );
+                    })}
+                  {review.ordered.length === 0 &&
+                  !library.entries.some((e) => e.results) ? (
                     <p>Answer a question in Agent to schedule a review.</p>
                   ) : (
                     review.ordered.map((item) => (
@@ -511,34 +566,19 @@ function App() {
                     ))
                   )}
                   <small>
-                    Based on quiz answers in your chat history. Task checkmarks
-                    track completion only.
+                    Based on your chat history and study material. Task
+                    checkmarks track completion only.
                   </small>
                 </section>
-                {!connected ? (
-                  <LearningLibrary
-                    compact
-                    onOpen={() => {
-                      setRecall(false);
-                      setPage("Learn");
-                    }}
-                  />
-                ) : (
-                  <section className="panel">
-                    <div className="eyebrow">RECALL</div>
-                    <h2>Study from memory</h2>
-                    <p>
-                      Summarize a topic without notes and turn gaps into
-                      practice tasks.
-                    </p>
-                    <button
-                      className="secondary"
-                      onClick={() => setPage("Learn")}
-                    >
-                      Start recall <ArrowRight size={16} />
-                    </button>
-                  </section>
-                )}
+                <LearningLibrary
+                  compact
+                  library={library}
+                  onStudy={material}
+                  onOpen={() => {
+                    setStudyTab("Library");
+                    setPage("Learn");
+                  }}
+                />
               </div>
               <div className="hubdetails">
                 <section className="panel">
@@ -610,31 +650,61 @@ function App() {
               </button>
             </section>
           )}
-          {page === "Learn" && !connected && (
-            <div className="filterbar">
+          {page === "Learn" && (
+            <div className="filterbar study-tabs">
+              {["Library", "Materials", "Syllabus", "Recall practice"].map(
+                (t) => (
+                  <button
+                    key={t}
+                    className="secondary"
+                    aria-pressed={studyTab === t}
+                    onClick={() => setStudyTab(t)}
+                  >
+                    {t}
+                  </button>
+                ),
+              )}
+              {connected && (
+                <button
+                  className="secondary"
+                  disabled={library.saving}
+                  onClick={() => void library.reload()}
+                >
+                  Refresh library
+                </button>
+              )}
+            </div>
+          )}
+          {(page === "Learn" || page === "Overview") && library.error && (
+            <div className="notice" role="alert">
+              {library.error}{" "}
               <button
                 className="secondary"
-                aria-pressed={!recall}
-                onClick={() => setRecall(false)}
+                onClick={() => void library.reload()}
               >
-                Library
-              </button>
-              <button
-                className="secondary"
-                aria-pressed={recall}
-                onClick={() => setRecall(true)}
-              >
-                Recall practice
+                Reload library
               </button>
             </div>
           )}
-          {!connected && (
-            <div hidden={page !== "Learn" || recall}>
-              <LearningLibrary key={generation} />
-            </div>
-          )}
-
-          <div hidden={page !== "Learn" || (!connected && !recall)}>
+          <div hidden={page !== "Learn" || studyTab !== "Library"}>
+            <LearningLibrary
+              key={sessionKey}
+              library={library}
+              onStudy={material}
+            />
+          </div>
+          <div hidden={page !== "Learn" || studyTab !== "Materials"}>
+            <StudyDesk
+              key={sessionKey}
+              library={library}
+              selected={selected}
+              select={select}
+            />
+          </div>
+          <div hidden={page !== "Learn" || studyTab !== "Syllabus"}>
+            <Syllabus key={sessionKey} library={library} />
+          </div>
+          <div hidden={page !== "Learn" || studyTab !== "Recall practice"}>
             <Study
               key={String(connected) + generation}
               state={state}
@@ -715,7 +785,7 @@ function App() {
               <h2>Workspace context</h2>
               <p>
                 {connected
-                  ? "Your profile, goal and tasks are stored in your cloud account."
+                  ? "Your profile, goal, tasks, study texts and practice results are stored in your account."
                   : "Your profile, goal and tasks are stored on this device."}{" "}
                 Type review in Agent to revisit answers.{" "}
                 {connected
@@ -730,12 +800,12 @@ function App() {
               />
               <button
                 className="secondary"
-                disabled={busy}
+                disabled={busy || library.saving}
                 onClick={async () => {
                   if (
                     window.confirm(
                       connected
-                        ? "Clear your cloud profile, goal, tasks and synced conversations?"
+                        ? "Clear your cloud profile, goal, tasks, library, quiz results and synced conversations?"
                         : "Clear the local profile, goal, tasks, conversation history, notes and scheduled dates?",
                     )
                   ) {

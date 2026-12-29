@@ -1,4 +1,5 @@
-import { explain, tutorReady } from "./tutor";
+import type { Entry } from "./course";
+import { explain, tutorReady, loadTutor, excerpts } from "./tutor";
 import {
   lesson,
   reviewQueue,
@@ -23,7 +24,7 @@ import {
   ChevronDown,
   RotateCcw,
   ArrowRight,
-  GraduationCap,
+  Paperclip,
   Brain,
   Clock3,
   SquarePen,
@@ -39,6 +40,8 @@ type Turn = {
   followUp?: boolean;
   taskId?: string;
   ai?: boolean;
+  sourceTitle?: string;
+  sourceId?: string;
   lessonVersion?: number;
   answer?: number;
   answeredAt?: number;
@@ -71,6 +74,9 @@ function parseChats(data: unknown): Chat[] {
               (t: Turn) =>
                 typeof t?.id === "string" &&
                 typeof t.prompt === "string" &&
+                (t.sourceId === undefined || typeof t.sourceId === "string") &&
+                (t.sourceTitle === undefined ||
+                  typeof t.sourceTitle === "string") &&
                 Array.isArray(t.steps) &&
                 t.steps.every((s) => typeof s === "string") &&
                 (t.answer === undefined || [0, 1, 2].includes(t.answer)) &&
@@ -152,6 +158,8 @@ export function Agent({
   busy: workspaceBusy,
   local,
   onComplete,
+  onMaterial,
+  sources,
   onNavigate,
   onPlan,
 }: {
@@ -163,6 +171,8 @@ export function Agent({
   busy: boolean;
   local: boolean;
   onComplete: (id: string) => Promise<boolean>;
+  onMaterial: (id?: string) => void;
+  sources: Entry[];
   onNavigate: (p: Destination) => void;
   onPlan: (goal: string, steps: string[]) => Promise<boolean>;
 }) {
@@ -177,6 +187,10 @@ export function Agent({
   const [retryMethod, setRetryMethod] = useState("PUT");
   const [loaded, setLoaded] = useState(local);
   const [canAsk, setCanAsk] = useState(false);
+  const [setup, showSetup] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [sourceId, setSource] = useState("");
+  const source = sources.find((e) => e.id === sourceId);
   const [ask, setAsk] = useState(false);
   const [thinking, setThinking] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -184,7 +198,30 @@ export function Agent({
     void tutorReady().then(setCanAsk);
     return () => controller.current?.abort();
   }, []);
-  const busy = workspaceBusy || syncing || thinking;
+  const busy = workspaceBusy || syncing || thinking || !!progress;
+  async function download() {
+    const abort = new AbortController();
+    controller.current = abort;
+    setProgress("Checking device…");
+    setNotice("");
+    showSetup(false);
+    try {
+      await loadTutor(abort.signal, setProgress);
+      if (!abort.signal.aborted) {
+        setCanAsk(true);
+        setAsk(true);
+      }
+    } catch {
+      setNotice(
+        abort.signal.aborted
+          ? "Model setup cancelled."
+          : "This model could not load. Check WebGPU, available memory and connectivity. You can still search notes or use guided practice.",
+      );
+    } finally {
+      setProgress("");
+      controller.current = null;
+    }
+  }
   async function sync(method: string, data: Chat[] = chats) {
     setSyncing(true);
     try {
@@ -258,6 +295,7 @@ export function Agent({
   }, [chats, onReview]);
   useEffect(() => {
     if (!visible) {
+      showSetup(false);
       setHistory(false);
       setCatalog(false);
     }
@@ -312,19 +350,32 @@ export function Agent({
     if (!prompt || busy || ((!ask || shortcut) && prompt.length > 240)) return;
     setCatalog(false);
     setHistory(false);
-    if (shortcut) setAsk(false);
-    if (ask && !shortcut) {
+    if (shortcut) {
+      setAsk(false);
+      setSource("");
+    }
+    if ((ask || source) && !shortcut) {
       setThinking(true);
       const abort = new AbortController();
       controller.current = abort;
       const timer = setTimeout(() => abort.abort(), 45000);
       try {
-        const reason = await explain(prompt, chat?.turns ?? [], abort.signal);
+        const reason = ask
+          ? await explain(
+              prompt,
+              chat?.turns ?? [],
+              abort.signal,
+              state,
+              source,
+            )
+          : (source && excerpts(source, prompt)) ||
+            "I couldn’t find those words in your notes. Try a different term or open Materials to check the text.";
         if (abort.signal.aborted) return;
         const turn: Turn = {
           id: crypto.randomUUID(),
           prompt,
-          ai: true,
+          ai: ask,
+          ...(source ? { sourceTitle: source.title, sourceId: source.id } : {}),
           reason,
           steps: [],
           status: "response",
@@ -346,6 +397,16 @@ export function Agent({
         controller.current = null;
         setThinking(false);
       }
+      return;
+    }
+    if (
+      !shortcut &&
+      /^(?:study (?:my |from )?notes|upload(?: a)? (?:pdf|file)|quiz me (?:on|from) my notes)[.!?]?$/i.test(
+        prompt,
+      )
+    ) {
+      setTopic("");
+      onMaterial(sources[0]?.id);
       return;
     }
     // Accept short typed answers as well as the visible choice buttons.
@@ -508,6 +569,8 @@ export function Agent({
               disabled={busy}
               onClick={() => {
                 setActive("");
+                setSource("");
+                showSetup(false);
                 setCatalog(false);
                 setTopic("");
                 field.current?.focus();
@@ -584,6 +647,7 @@ export function Agent({
                   aria-current={active === c.id ? "true" : undefined}
                   onClick={() => {
                     setActive(c.id);
+                    setSource("");
                     setHistory(false);
                   }}
                 >
@@ -664,7 +728,13 @@ export function Agent({
                     <Orbit size={22} strokeWidth={1.4} />
                     <div>
                       <div className="answer-line">
-                        <strong>{t.ai ? "EVO · On-device AI" : "EVO"}</strong>
+                        <strong>
+                          {t.ai
+                            ? "EVO · On-device AI"
+                            : t.sourceTitle
+                              ? "EVO · Notes"
+                              : "EVO"}
+                        </strong>
                         {guided && (
                           <span>
                             {info.name} ·{" "}
@@ -682,6 +752,9 @@ export function Agent({
                             .join("\n\n")}
                         />
                       </div>
+                      {t.sourceTitle && (
+                        <small className="source-credit">{t.sourceTitle}</small>
+                      )}
                       {guided &&
                         info.example &&
                         (showExample ? (
@@ -750,12 +823,23 @@ export function Agent({
                               state.tasks.some(
                                 (task) => task.id === t.taskId && task.done,
                               ) && <small>Completed</small>}
-                            <button
-                              className="secondary"
-                              onClick={() => onNavigate("Path")}
-                            >
-                              View roadmap
-                            </button>
+                            {t.sourceTitle ? (
+                              <button
+                                className="secondary"
+                                onClick={() => onMaterial(t.sourceId)}
+                              >
+                                Open study material
+                              </button>
+                            ) : (
+                              !t.ai && (
+                                <button
+                                  className="secondary"
+                                  onClick={() => onNavigate("Path")}
+                                >
+                                  View roadmap
+                                </button>
+                              )
+                            )}
                           </>
                         ) : t.status === "check" ? (
                           check.options.map((option, index) => (
@@ -822,7 +906,19 @@ export function Agent({
                         {!guided && t.status === "proposed" && (
                           <button
                             className="secondary"
-                            onClick={() => onNavigate("Learn")}
+                            onClick={() => {
+                              if (!topic) setTopic(t.prompt);
+                              if (canAsk) setAsk(true);
+                              else showSetup(true);
+                            }}
+                          >
+                            Ask AI tutor
+                          </button>
+                        )}
+                        {!guided && t.status === "proposed" && (
+                          <button
+                            className="secondary"
+                            onClick={() => onMaterial()}
                           >
                             Study from notes
                           </button>
@@ -899,6 +995,49 @@ export function Agent({
             </div>
           )}
           {thinking && <p role="status">Working on your question…</p>}
+          {progress && (
+            <div className="agent-status" role="status">
+              {progress}
+              <button type="button" onClick={() => controller.current?.abort()}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {setup && (
+            <div className="tutor-setup">
+              <strong>On-device AI tutor</strong>
+              <button
+                type="button"
+                className="icon"
+                aria-label="Close tutor setup"
+                onClick={() => showSetup(false)}
+              >
+                <X size={15} />
+              </button>
+              {"gpu" in navigator ? (
+                <>
+                  <p>
+                    Download Qwen 2.5 1.5B from Hugging Face and WebLLM model
+                    files. Allow about 2 GB of storage and use Wi-Fi. Requires
+                    WebGPU. Generated answers can be wrong.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="secondary"
+                    onClick={download}
+                  >
+                    Download model
+                  </button>
+                </>
+              ) : (
+                <p>
+                  This device has no available AI model or WebGPU. Search your
+                  notes or try guided practice.
+                </p>
+              )}
+            </div>
+          )}
           <form
             className="agent-composer"
             onSubmit={(e) => {
@@ -906,6 +1045,35 @@ export function Agent({
               propose();
             }}
           >
+            {sources.length > 0 && (
+              <div className="source-picker">
+                <select
+                  disabled={busy}
+                  aria-label="Use saved notes"
+                  value={source?.id || ""}
+                  onChange={(e) => setSource(e.target.value)}
+                >
+                  <option value="">
+                    No source · {ask ? "General tutoring" : "Guided practice"}
+                  </option>
+                  {sources.map((n) => (
+                    <option value={n.id} key={n.id}>
+                      {n.title}
+                    </option>
+                  ))}
+                </select>
+                {source && (
+                  <small>
+                    {ask ? "Tutor with notes" : "Extract matches"} ·{" "}
+                    {revision
+                      ? "Responses sync with chats"
+                      : local
+                        ? "Saved in demo chat"
+                        : "Temporary chat"}
+                  </small>
+                )}
+              </div>
+            )}
             <textarea
               ref={field}
               aria-label="Learning goal"
@@ -913,11 +1081,13 @@ export function Agent({
               placeholder={
                 ask
                   ? "Ask a study question"
-                  : last?.status === "check"
-                    ? "Type an answer or ask for a hint…"
-                    : chat
-                      ? "Ask for practice, a plan or your next step…"
-                      : "What would you like to study?"
+                  : source
+                    ? "Search your material…"
+                    : last?.status === "check"
+                      ? "Type an answer or ask for a hint…"
+                      : chat
+                        ? "Ask for practice, a plan or your next step…"
+                        : "What would you like to study?"
               }
               rows={2}
               maxLength={ask ? 2000 : 240}
@@ -945,6 +1115,15 @@ export function Agent({
                 </button>
               ) : (
                 <div className="composer-tools">
+                  <button
+                    type="button"
+                    title="Study my material"
+                    aria-label="Study my material"
+                    disabled={busy}
+                    onClick={() => onMaterial(source?.id)}
+                  >
+                    <Paperclip size={16} />
+                  </button>
                   {!ask && (
                     <button
                       type="button"
@@ -957,6 +1136,15 @@ export function Agent({
                     >
                       <BookOpen size={16} />
                       Topics <ChevronDown size={13} />
+                    </button>
+                  )}
+                  {!canAsk && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => showSetup(!setup)}
+                    >
+                      AI tutor
                     </button>
                   )}
                   {canAsk && (
@@ -972,7 +1160,7 @@ export function Agent({
                       {ask ? "Use planner" : "Ask on device"}
                     </button>
                   )}
-                  {!canAsk && !!chat && (
+                  {!canAsk && !!chat && !source && (
                     <button
                       type="button"
                       disabled={busy}
@@ -998,7 +1186,7 @@ export function Agent({
               </button>
             </div>
           </form>
-          {!chat && !ask && (
+          {!chat && !ask && !source && (
             <div className="start-prompts">
               {suggestions.map(({ icon: Icon, prompt, label }) => (
                 <button
@@ -1018,9 +1206,11 @@ export function Agent({
           <p className="agent-disclosure">
             {ask
               ? "On-device answers can be wrong. Check important facts."
-              : chat
-                ? "Guided practice · Type “next” or “progress” for your tasks."
-                : "Guided lessons and study plans · Browse Topics to get started."}
+              : source
+                ? "Search matches your words against the saved text."
+                : chat
+                  ? "Guided practice · Type “next” or “progress” for your tasks."
+                  : "Guided lessons and study plans · Browse Topics to get started."}
           </p>
           {syncError && (
             <div role="alert">

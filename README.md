@@ -12,11 +12,17 @@ EVO is a student-first AI learning platform designed to understand where a learn
 4. Save the plan, open the roadmap and complete a task. Reload to check that your progress survives.
 5. Try **SQL in 15 minutes** for a single focused exercise.
 
-The study agent offers eight built-in lessons with worked examples and two checks each. Choose Topics for Python functions or loops, SQL COUNT or LEFT JOIN, JavaScript arrays, algebra, photosynthesis or average speed. You can type an option, use A/B/C or tap an answer. Try “hint” or “another question”. Other subjects get a self-study plan. The optional on-device tutor appears only where a compatible model is available.
+The study agent offers eight built-in lessons with worked examples and two checks each. Choose Topics for Python functions or loops, SQL COUNT or LEFT JOIN, JavaScript arrays, algebra, photosynthesis or average speed. You can type an option, use A/B/C or tap an answer. Try “hint” or “another question”. Other subjects get a self-study plan. On compatible browsers, the on-device tutor can answer open-ended questions. EVO checks for an available browser model first. With WebGPU, students can opt in to a separate Qwen 2.5 1.5B download via WebLLM. Model files are large and require network access. Chat responses follow the same history settings as guided practice. Verify generated answers against course material.
 
-Workspace shows the next task and the review schedule. A missed check is due again after ten minutes. Correct answers move the next review out by two days, then seven. Reviews depend on chat history. Task completion is self-reported.
+## Study your own material
 
-Demo students can add notes and dates in Study. Use a question as the title and reveal the note after recalling the answer. Demo library entries are browser-local and excluded from exported workspace JSON. Signed-in students can use recall practice and save tasks. Temporary cloud chats survive navigation within EVO, but a reload or sign-out clears them unless chat sync is enabled.
+1. Open the paperclip in Agent or choose **Workspace → Study → Materials**. Paste text or import a PDF, text file or photo. EVO extracts text locally, including English OCR for images and image-only PDF pages. Review the result before saving. Handwriting and mathematical notation can require manual correction. Imports are limited to 20 MB, the first 30 PDF pages and 50,000 characters.
+2. Try a sentence or a custom card such as `Capital of Japan? :: Tokyo`. Start a practice set. EVO uses word completion and exact answers, ignoring case, extra spaces and terminal punctuation. It generates up to 120 cards and selects up to ten at a time. Missed answers return after ten minutes. Correct answers are due after two days, then seven. Changes to a note’s source reset its results.
+3. Choose saved notes in Agent to retrieve matching passages and page numbers without AI. The optional tutor can use excerpts. Deleting a note leaves earlier chat replies in history.
+4. Open **Syllabus**, enter the exam date and list one topic per line. Preview the dates before saving. Study sessions and the exam appear in the library. The workspace shows the next three pending dates.
+5. Demo library entries stay in this browser. Signed-in students sync saved texts, dates and quiz results separately from chat history. Use **Refresh library** to retrieve newer edits. Library data is excluded from workspace JSON exports. Unsynced account chats survive page navigation within EVO until reload or sign-out.
+
+Apply the student library migration after the history migration. The library uses a private table and a revision check. The transaction in `backend/tests/library_rollback.sql` verifies account isolation, conflict handling and workspace reset with temporary test records.
 
 The web client uses Supabase Auth and the authenticated `evo_workspace` PostgreSQL function. A profile goal and new steps commit together. The FastAPI implementation is separate. See backend/migrations for the workspace function and row policies.
 

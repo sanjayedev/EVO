@@ -69,11 +69,14 @@ export function useWorkspace() {
   function setState(action: SetStateAction<Workspace>) {
     return run(async () => {
       const old = current.current;
-      const next = !session.current && typeof action !== "function" ? action : transition(
-        old,
-        typeof action === "function" ? action(old) : action,
-        new Date().toISOString(),
-      );
+      const next =
+        !session.current && typeof action !== "function"
+          ? action
+          : transition(
+              old,
+              typeof action === "function" ? action(old) : action,
+              new Date().toISOString(),
+            );
       if (!session.current) {
         try {
           localStorage.setItem(key, JSON.stringify(next));
@@ -234,6 +237,10 @@ export function useWorkspace() {
   }
   return {
     historyRequest,
+    libraryRequest: async (method: string, body?: unknown) => {
+      if (!session.current) throw Error("Sign in to sync.");
+      return request(session.current, "/library", method, body);
+    },
     state,
     setState,
     savePlan,

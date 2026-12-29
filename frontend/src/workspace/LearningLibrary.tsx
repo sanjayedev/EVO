@@ -1,73 +1,52 @@
 import { useRef, useState, type FormEvent } from "react";
 import { BookOpen, CalendarDays, Trash2, ArrowRight } from "lucide-react";
-type Entry = {
-  id: string;
-  kind: "subject" | "note" | "deadline" | "revision";
-  title: string;
-  body: string;
-  date: string;
-  done: boolean;
-};
-const key = "evo.demo.library.v1";
-export function clearLibrary() {
-  localStorage.removeItem(key);
-}
-const kinds = ["subject", "note", "deadline", "revision"] as const;
-function load(): Entry[] {
-  try {
-    const a = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(a)
-      ? a.filter(
-          (x) =>
-            x &&
-            typeof x.id === "string" &&
-            kinds.includes(x.kind) &&
-            typeof x.title === "string" &&
-            typeof x.body === "string" &&
-            typeof x.date === "string" &&
-            typeof x.done === "boolean",
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
+import { kinds, type Entry } from "./course";
+import type { Library } from "./useLibrary";
 export function LearningLibrary({
   compact = false,
   onOpen,
+  library,
+  onStudy,
 }: {
   compact?: boolean;
   onOpen?: () => void;
+  library: Library;
+  onStudy: (id: string) => void;
 }) {
+  const original = useRef("");
   const form = useRef<HTMLFormElement>(null);
-  const [entries, setEntries] = useState(load),
-    [kind, setKind] = useState<Entry["kind"]>("note"),
+  const { entries, busy, save, cloud } = library;
+  const [kind, setKind] = useState<Entry["kind"]>("note"),
     [title, setTitle] = useState(""),
     [body, setBody] = useState(""),
     [date, setDate] = useState(""),
-    [error, setError] = useState(""),
     [editing, setEditing] = useState("");
-  function save(next: Entry[]) {
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-      setEntries(next);
-      setError("");
-      return true;
-    } catch {
-      setError("Device storage unavailable. Changes were not saved.");
-      return false;
-    }
-  }
   function reset() {
     setTitle("");
     setBody("");
     setDate("");
     setEditing("");
   }
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || busy) return;
+    const old = entries.find((x) => x.id === editing);
+    if (editing && (!old || JSON.stringify(old) !== original.current)) {
+      window.alert(
+        "The saved version changed. Copy your draft before reopening this entry.",
+      );
+      return;
+    }
+    if (
+      old?.results &&
+      old.body !== body.trim() &&
+      !confirm("Changing the source resets its practice results. Continue?")
+    )
+      return;
     const item = {
+      ...(old?.results && old.body === body.trim() && kind === "note"
+        ? { results: old.results }
+        : {}),
       id: editing || crypto.randomUUID(),
       kind,
       title: title.trim(),
@@ -76,7 +55,7 @@ export function LearningLibrary({
       done: entries.find((x) => x.id === editing)?.done || false,
     };
     if (
-      save(
+      await save(
         editing
           ? entries.map((x) => (x.id === editing ? item : x))
           : [...entries, item],
@@ -108,13 +87,16 @@ export function LearningLibrary({
   if (compact)
     return (
       <section className="panel">
-        <div className="eyebrow">LEARNING LIBRARY · THIS DEVICE</div>
+        <div className="eyebrow">
+          LIBRARY · {cloud ? "ACCOUNT" : "THIS DEVICE"}
+        </div>
         <h2>Subjects and study schedule</h2>
         <p>
           {entries.filter((x) => x.kind === "subject").length} subjects ·{" "}
           {entries.filter((x) => x.kind === "note").length} notes ·{" "}
           {upcoming.length} pending dates
         </p>
+
         {upcoming.slice(0, 3).map((x) => (
           <p className="date-row" key={x.id}>
             <CalendarDays size={16} /> {due(x.date)} · {x.title}
@@ -132,66 +114,70 @@ export function LearningLibrary({
           <BookOpen size={19} /> Learning library
         </h2>
         <p>
-          Notes and dates stay in this browser. Use a question as your note
-          title to practise recall.
+          {cloud
+            ? "Your notes, dates and practice results sync to this account."
+            : "Notes and dates stay in this browser."}{" "}
+          Use a question as your note title to practise recall.
         </p>
       </div>
       <form ref={form} className="profile" onSubmit={submit}>
-        <label>
-          Type
-          <select
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value as Entry["kind"]);
-              setDate("");
-            }}
-          >
-            {kinds.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Title
-          <input
-            required
-            maxLength={160}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          Details
-          <textarea
-            rows={4}
-            maxLength={8000}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </label>
-        {(kind === "deadline" || kind === "revision") && (
+        <fieldset className="profile" disabled={busy}>
           <label>
-            Date
+            Type
+            <select
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as Entry["kind"]);
+                setDate("");
+              }}
+            >
+              {kinds.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Title
             <input
-              type="date"
               required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
+              maxLength={160}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
             />
           </label>
-        )}
-        <button className="primary" disabled={!title.trim()}>
-          {editing ? "Save changes" : "Add to library"}
-        </button>
-        {editing && (
-          <button type="button" className="secondary" onClick={reset}>
-            Cancel edit
+          <label>
+            Details
+            <textarea
+              rows={4}
+              maxLength={50000}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+          {(kind === "deadline" || kind === "revision") && (
+            <label>
+              Date
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </label>
+          )}
+          <button className="primary" disabled={busy || !title.trim()}>
+            {editing ? "Save changes" : "Add to library"}
           </button>
-        )}
+          {editing && (
+            <button type="button" className="secondary" onClick={reset}>
+              Cancel edit
+            </button>
+          )}
+        </fieldset>
       </form>
-      {error && <p role="alert">{error}</p>}
+
       {kinds
         .filter((k) => entries.some((x) => x.kind === k))
         .map((k) => (
@@ -216,15 +202,24 @@ export function LearningLibrary({
                     (x.kind === "note" ? (
                       <details>
                         <summary>Reveal note</summary>
-                        <p>{x.body}</p>
+                        <p className="source-text">{x.body}</p>
                       </details>
                     ) : (
-                      <p>{x.body}</p>
+                      <p className="source-text">{x.body}</p>
                     ))}
                   <div className="focus-actions">
+                    {k === "note" && x.body && (
+                      <button
+                        className="secondary"
+                        onClick={() => onStudy(x.id)}
+                      >
+                        Study this note
+                      </button>
+                    )}
                     {(k === "deadline" || k === "revision") && (
                       <button
                         className="secondary"
+                        disabled={busy}
                         onClick={() =>
                           save(
                             entries.map((y) =>
@@ -239,6 +234,7 @@ export function LearningLibrary({
                     <button
                       className="secondary"
                       onClick={() => {
+                        original.current = JSON.stringify(x);
                         setEditing(x.id);
                         setKind(x.kind);
                         setTitle(x.title);
@@ -252,10 +248,11 @@ export function LearningLibrary({
                     <button
                       className="icon"
                       aria-label={"Delete " + x.title}
-                      onClick={() => {
+                      disabled={busy}
+                      onClick={async () => {
                         if (
                           window.confirm("Delete this entry?") &&
-                          save(entries.filter((y) => y.id !== x.id)) &&
+                          (await save(entries.filter((y) => y.id !== x.id))) &&
                           editing === x.id
                         )
                           reset();

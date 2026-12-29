@@ -160,9 +160,11 @@ export async function request(
   const payload = taskId ? { ...(body as object), id: taskId } : (body ?? {});
   const send = (bearer: string) =>
     fetch(
-      path === "/history" || action === "DELETE /workspace"
-        ? new URL("evo_history", api)
-        : api,
+      path === "/library"
+        ? new URL("evo_library", api)
+        : path === "/history" || action === "DELETE /workspace"
+          ? new URL("evo_history", api)
+          : api,
       {
         signal: AbortSignal.timeout(20000),
         method: "POST",
