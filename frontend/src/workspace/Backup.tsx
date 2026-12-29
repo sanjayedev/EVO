@@ -27,7 +27,7 @@ export function Backup({state,local,busy,save}:{state:Workspace;local:boolean;bu
     finally{setReading(false)}
   }
   return <>
-    <p>Backups contain your profile, goal, tasks and activity. They exclude messages and login credentials. Keep the file private.</p>
+    <p>Backups contain your profile, goal, tasks and activity. They exclude your study library, messages and login credentials. Keep the file private.</p>
     <button className="secondary" disabled={busy||reading} onClick={download}>Export workspace</button>
     {local&&<>
       <input hidden type="file" accept=".json,application/json" ref={file} onChange={e=>{

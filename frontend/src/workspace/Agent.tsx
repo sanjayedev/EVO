@@ -1,7 +1,36 @@
 import { explain, tutorReady } from "./tutor";
-import { reviewQueue, plan, studyRequest, hasPriorPractice } from "./planner";
-import { useState, useEffect, useRef } from "react";
-import { Orbit, ArrowUp, SquarePen, History, Trash2, X } from "lucide-react";
+import {
+  lesson,
+  reviewQueue,
+  plan,
+  studyRequest,
+  hasPriorPractice,
+} from "./planner";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useLayoutEffect,
+  useImperativeHandle,
+  type Ref,
+} from "react";
+import {
+  Orbit,
+  ArrowUp,
+  BookOpen,
+  Copy,
+  Check,
+  ChevronDown,
+  RotateCcw,
+  ArrowRight,
+  GraduationCap,
+  Brain,
+  Clock3,
+  SquarePen,
+  History,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { Workspace } from "./model";
 type Destination = "Profile" | "Path" | "Tasks" | "Learn";
 type Turn = {
@@ -10,6 +39,7 @@ type Turn = {
   followUp?: boolean;
   taskId?: string;
   ai?: boolean;
+  lessonVersion?: number;
   answer?: number;
   answeredAt?: number;
   reason?: string;
@@ -32,29 +62,91 @@ function load(local: boolean): Chat[] {
 }
 function parseChats(data: unknown): Chat[] {
   return Array.isArray(data)
-    ? data.filter(
-        (c) =>
-          typeof c?.id === "string" &&
-          Array.isArray(c.turns) &&
-          c.turns.every(
-            (t: Turn) =>
-              typeof t?.id === "string" &&
-              typeof t.prompt === "string" &&
-              Array.isArray(t.steps) &&
-              t.steps.every((s) => typeof s === "string") &&
-              (t.answer === undefined || [0, 1, 2].includes(t.answer)) &&
-              (t.answeredAt === undefined ||
-                Number.isSafeInteger(t.answeredAt)) &&
-              (t.followUp === undefined || typeof t.followUp === "boolean") &&
-              (t.reason === undefined || typeof t.reason === "string") &&
-              ["response", "check", "proposed", "saved", "discarded"].includes(
-                t.status,
-              ),
-          ),
-      )
+    ? data
+        .filter(
+          (c) =>
+            typeof c?.id === "string" &&
+            Array.isArray(c.turns) &&
+            c.turns.every(
+              (t: Turn) =>
+                typeof t?.id === "string" &&
+                typeof t.prompt === "string" &&
+                Array.isArray(t.steps) &&
+                t.steps.every((s) => typeof s === "string") &&
+                (t.answer === undefined || [0, 1, 2].includes(t.answer)) &&
+                (t.answeredAt === undefined ||
+                  Number.isSafeInteger(t.answeredAt)) &&
+                (t.followUp === undefined || typeof t.followUp === "boolean") &&
+                (t.reason === undefined || typeof t.reason === "string") &&
+                [
+                  "response",
+                  "check",
+                  "proposed",
+                  "saved",
+                  "discarded",
+                ].includes(t.status),
+            ),
+        )
+        .map((c: Chat) => ({
+          ...c,
+          turns: c.turns.map((t) => ({
+            ...t,
+            lessonVersion: t.lessonVersion === 2 ? 2 : 1,
+          })),
+        }))
     : [];
 }
+export type AgentHandle = { start: (goal: string, stage?: boolean) => void };
+export type Review = ReturnType<typeof reviewQueue>;
+function Example({ text }: { text: string }) {
+  return (
+    <div className="worked">
+      {text.split("\n\n").map((part, i) =>
+        part.startsWith("SELECT ") ? (
+          <pre key={i}>
+            <code>{part}</code>
+          </pre>
+        ) : (
+          <p key={i}>{part}</p>
+        ),
+      )}
+    </div>
+  );
+}
+function CopyAnswer({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-answer"
+      title="Copy response"
+      aria-label="Copy response"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          setFailed(false);
+          setTimeout(() => setCopied(false), 1800);
+        } catch {
+          setFailed(true);
+        }
+      }}
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+      {copied ? "Copied" : failed ? "Select text to copy" : ""}
+    </button>
+  );
+}
+const suggestions = [
+  { icon: BookOpen, label: "Explain a concept", prompt: "Explain" },
+  { icon: Brain, label: "Quiz me", prompt: "Quiz me on" },
+  { icon: Clock3, label: "Quick practice", prompt: "15 minutes of" },
+];
 export function Agent({
+  ref,
+  visible,
+  onReview,
   historyRequest,
   state,
   busy: workspaceBusy,
@@ -63,6 +155,9 @@ export function Agent({
   onNavigate,
   onPlan,
 }: {
+  ref: Ref<AgentHandle>;
+  visible: boolean;
+  onReview: (queue: Review) => void;
   historyRequest: (method: string, body?: unknown) => Promise<unknown>;
   state: Workspace;
   busy: boolean;
@@ -79,6 +174,7 @@ export function Agent({
   const [revision, setRevision] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(!local);
   const [syncError, setSyncError] = useState("");
+  const [retryMethod, setRetryMethod] = useState("PUT");
   const [loaded, setLoaded] = useState(local);
   const [canAsk, setCanAsk] = useState(false);
   const [ask, setAsk] = useState(false);
@@ -118,6 +214,7 @@ export function Agent({
       setLoaded(true);
       setSyncError("");
     } catch {
+      setRetryMethod(method);
       setSyncError(
         method === "GET"
           ? "History unavailable. New chats are temporary."
@@ -131,13 +228,67 @@ export function Agent({
     if (!local) void sync("GET");
   }, [local]);
   const chat = chats.find((c) => c.id === active);
-  const bottom = useRef<HTMLDivElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const last = chat?.turns.at(-1);
+  const [catalog, setCatalog] = useState(false);
+  const [intent, setIntent] = useState("Explain");
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (chat?.turns.length)
-      bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [active, chat?.turns.length]);
+    if (catalog) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [catalog]);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const area = field.current;
+    if (area) {
+      area.style.height = "auto";
+      area.style.height = Math.min(144, area.scrollHeight) + "px";
+    }
+  }, [topic, visible, chat?.id]);
+  useLayoutEffect(() => {
+    const box = thread.current;
+    if (visible && box) box.scrollTop = box.scrollHeight;
+  }, [active, visible, last?.id, last?.status, thinking]);
+  useEffect(() => {
+    const refresh = () => onReview(reviewQueue(chats));
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => clearInterval(timer);
+  }, [chats, onReview]);
+  useEffect(() => {
+    if (!visible) {
+      setHistory(false);
+      setCatalog(false);
+    }
+  }, [visible]);
+  useImperativeHandle(ref, () => ({
+    start(goal, stage) {
+      setHistory(false);
+      setCatalog(false);
+      setAsk(false);
+      if (busy) {
+        setNotice("Please wait for the current request to finish.");
+        return;
+      }
+      void propose(goal, stage);
+    },
+  }));
+  function checkFor(t: Turn) {
+    return plan(t.prompt, undefined, t.followUp, t.lessonVersion === 1);
+  }
   function save(next: Chat[]) {
     setNotice("");
+    // Restore the last edited conversation first on the next visit.
+    const selected = next.find((c) => c.id === active);
+    if (
+      selected &&
+      chats.some(
+        (c) => c.id === active && c.turns.length !== selected.turns.length,
+      ) &&
+      next.length === chats.length
+    )
+      next = [selected, ...next.filter((c) => c !== selected)];
     setChats(next);
     if (!local && revision) void sync("PUT", next);
     if (local) {
@@ -156,10 +307,13 @@ export function Agent({
       })),
     );
   }
-  async function propose() {
-    let prompt = topic.trim();
-    if (!prompt || busy) return;
-    if (ask) {
+  async function propose(shortcut?: string, stage?: boolean): Promise<void> {
+    let prompt = shortcut ?? topic.trim();
+    if (!prompt || busy || ((!ask || shortcut) && prompt.length > 240)) return;
+    setCatalog(false);
+    setHistory(false);
+    if (shortcut) setAsk(false);
+    if (ask && !shortcut) {
       setThinking(true);
       const abort = new AbortController();
       controller.current = abort;
@@ -186,12 +340,69 @@ export function Agent({
         setActive(id);
         setTopic("");
       } catch {
-        setNotice("Local tutor stopped. Retry or switch to Planner.");
+        setNotice("The on-device tutor stopped. Retry or use the planner.");
       } finally {
         clearTimeout(timer);
         controller.current = null;
         setThinking(false);
       }
+      return;
+    }
+    // Accept short typed answers as well as the visible choice buttons.
+    if (!shortcut && last?.status === "check") {
+      const value = prompt.toLowerCase().replace(/[.!?]+$/, "");
+      const index = checkFor(last).options.findIndex(
+        (v, i) => v.toLowerCase() === value || "abc"[i] === value,
+      );
+      if (index >= 0) {
+        answerCheck(last, index);
+        setTopic("");
+        return;
+      }
+    }
+    const previous = chat?.turns
+      .slice()
+      .reverse()
+      .find((t) => t.status === "check" || t.answer !== undefined);
+    if (
+      previous &&
+      !shortcut &&
+      /^(?:another(?: question)?|quiz me again|try again|next question)[.!?]?$/i.test(
+        prompt,
+      )
+    ) {
+      setTopic("");
+      return void propose(previous.prompt, !previous.followUp);
+    }
+    if (
+      previous &&
+      !shortcut &&
+      /^(?:why|help|hint|explain(?: it| that| again)?|show (?:an )?example|i (?:don't|don’t) understand)[.!?]?$/i.test(
+        prompt,
+      )
+    ) {
+      const info = lesson(
+        previous.prompt,
+        previous.followUp,
+        previous.lessonVersion === 1,
+      );
+      setNotice(info.example || "Open Topics for a guided example.");
+      setTopic("");
+      return;
+    }
+    if (
+      !shortcut &&
+      /^(?:quiz me|explain a concept|quick practice)[.!?]?$/i.test(prompt)
+    ) {
+      setIntent(
+        /^quiz/i.test(prompt)
+          ? "Quiz me on"
+          : /^quick/i.test(prompt)
+            ? "15 minutes of"
+            : "Explain",
+      );
+      setCatalog(true);
+      setTopic("");
       return;
     }
     const reviewing = /^(review|revision|revise|review now)[.!?]?$/i.test(
@@ -200,14 +411,15 @@ export function Agent({
     const queue = reviewing ? reviewQueue(chats) : null;
     const due = queue?.due[0];
     if (due) prompt = due.prompt;
-    const followUp = due?.followUp ?? hasPriorPractice(prompt, state.tasks);
+    const followUp =
+      stage ?? due?.followUp ?? hasPriorPractice(prompt, state.tasks);
     const { steps, reason, options } = plan(prompt, undefined, followUp);
     const reply =
       queue && !due
         ? {
             reason: queue.ordered.length
               ? "No reviews due. Your next checks:"
-              : "Answer a Python, SQL, algebra or JavaScript check to schedule your first review.",
+              : "Choose a lesson from Topics and answer a question to schedule your first review.",
             steps: queue.ordered
               .slice(0, 4)
               .map((x) => x.prompt + " · " + new Date(x.due).toLocaleString()),
@@ -219,6 +431,7 @@ export function Agent({
           id: crypto.randomUUID(),
           prompt,
           followUp,
+          lessonVersion: 2,
           steps,
           reason,
           status: options.length ? "check" : "proposed",
@@ -232,10 +445,15 @@ export function Agent({
         : [{ id, turns: [turn] }, ...chats],
     );
     setActive(id);
-    setTopic("");
+    if (!shortcut) setTopic("");
   }
   function answerCheck(turn: Turn, answer: number) {
-    const { reason, steps } = plan(turn.prompt, answer, turn.followUp);
+    const { reason, steps } = plan(
+      turn.prompt,
+      answer,
+      turn.followUp,
+      turn.lessonVersion === 1,
+    );
     save(
       chats.map((c) => ({
         ...c,
@@ -246,7 +464,10 @@ export function Agent({
                 answer,
                 answeredAt: Date.now(),
                 reason,
-                steps,
+                steps:
+                  state.pace === "Step by step" || state.pace === "Fast review"
+                    ? steps.slice(0, 1)
+                    : steps,
                 status: "proposed" as const,
               }
             : t,
@@ -255,25 +476,29 @@ export function Agent({
     );
   }
   return (
-    <section className={"agent-chat" + (chat ? " agent-has-chat" : "")}>
+    <section
+      aria-label="Study conversation"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setHistory(false);
+          setCatalog(false);
+        }
+      }}
+      className={"agent-chat" + (chat ? " agent-has-chat" : "")}
+    >
       <div className="agent-welcome">
         <div className="agent-toolbar">
           <span className="agent-mode">
-            EVO <small> / {ask ? "Tutor" : "Planner"}</small>
-            {canAsk && (
-              <button
-                type="button"
-                className="access-link"
-                disabled={busy}
-                onClick={() => {
-                  setAsk(!ask);
-                  setTopic("");
-                  setNotice("");
-                }}
-              >
-                {ask ? "Use planner" : "Ask on device"}
-              </button>
-            )}
+            {ask ? "On-device tutor" : "Study agent"}{" "}
+            <small>
+              {local
+                ? "Local demo"
+                : revision
+                  ? "Synced"
+                  : syncing
+                    ? "Loading…"
+                    : "Temporary chat"}
+            </small>
           </span>
           <div>
             <button
@@ -283,7 +508,9 @@ export function Agent({
               disabled={busy}
               onClick={() => {
                 setActive("");
+                setCatalog(false);
                 setTopic("");
+                field.current?.focus();
                 setHistory(false);
                 setNotice("");
               }}
@@ -295,7 +522,10 @@ export function Agent({
               title="Conversation history"
               aria-label="Conversation history"
               aria-expanded={history}
-              onClick={() => setHistory(!history)}
+              onClick={() => {
+                setCatalog(false);
+                setHistory(!history);
+              }}
             >
               <History size={19} />
             </button>
@@ -382,134 +612,293 @@ export function Agent({
         )}
         {!chat && (
           <div className="agent-intro">
-            <Orbit size={42} strokeWidth={1.2} />
+            <div className="orbit-emblem" aria-hidden="true">
+              <i />
+              <i />
+              <Orbit size={45} strokeWidth={1.15} />
+            </div>
             <h2>
               {state.name
-                ? "How can I help, " + state.name + "?"
+                ? "Ready to study, " + state.name + "?"
                 : "What are we learning today?"}
             </h2>
+            {state.goal && (
+              <button
+                className="resume-goal"
+                disabled={busy}
+                onClick={() =>
+                  void propose(
+                    state.tasks.some((t) => !t.done) ? "next" : state.goal,
+                  )
+                }
+              >
+                <ArrowRight size={16} />{" "}
+                {state.tasks.some((t) => !t.done) ? "Continue" : "Revisit"} ·{" "}
+                {lesson(state.goal).name || state.goal}
+              </button>
+            )}
           </div>
         )}
         {chat && (
-          <div className="agent-thread">
-            {chat.turns.map((t) => (
-              <article key={t.id} className="agent-turn">
-                <div className="agent-user-message">{t.prompt}</div>
-                <div className="agent-answer">
-                  <Orbit size={22} strokeWidth={1.4} />
-                  <div>
-                    <strong>{t.ai ? "EVO · On-device AI" : "EVO"}</strong>
-                    {t.answer !== undefined && (
-                      <p>
-                        {plan(t.prompt, undefined, t.followUp).reason} Your
-                        answer:{" "}
-                        {
-                          plan(t.prompt, undefined, t.followUp).options[
-                            t.answer
+          <div
+            className="agent-thread"
+            ref={thread}
+            role="log"
+            aria-label="Conversation"
+            tabIndex={0}
+          >
+            {chat.turns.map((t) => {
+              const info = lesson(t.prompt, t.followUp, t.lessonVersion === 1);
+              const check = checkFor(t);
+              const answered = t.answer !== undefined;
+              const guided =
+                !!info.name && !t.ai && (answered || t.status === "check");
+              const showExample =
+                state.style === "Examples" ||
+                state.style === "Concepts first" ||
+                /\b(explain|example|teach|how does|what is)\b/i.test(t.prompt);
+              return (
+                <article key={t.id} className="agent-turn">
+                  <div className="agent-user-message">{t.prompt}</div>
+                  <div className="agent-answer">
+                    <Orbit size={22} strokeWidth={1.4} />
+                    <div>
+                      <div className="answer-line">
+                        <strong>{t.ai ? "EVO · On-device AI" : "EVO"}</strong>
+                        {guided && (
+                          <span>
+                            {info.name} ·{" "}
+                            {t.followUp ? "Follow-up" : "Quick check"}
+                          </span>
+                        )}
+                        <CopyAnswer
+                          value={[
+                            guided ? info.example : "",
+                            answered ? check.reason : "",
+                            t.reason,
+                            ...t.steps,
                           ]
-                        }
-                      </p>
-                    )}
-                    <p style={{ whiteSpace: "pre-wrap" }}>
-                      {t.reason || "Your study plan"}
-                    </p>
-                    <ol>
-                      {t.steps.map((s) => (
-                        <li key={s}>{t.reason ? s : s.split(" — ")[0]}</li>
-                      ))}
-                    </ol>
-                    <div className="agent-actions">
-                      {t.status === "response" ? (
+                            .filter(Boolean)
+                            .join("\n\n")}
+                        />
+                      </div>
+                      {guided &&
+                        info.example &&
+                        (showExample ? (
+                          <Example text={info.example} />
+                        ) : (
+                          <details className="example-fold">
+                            <summary>Worked example</summary>
+                            <Example text={info.example} />
+                          </details>
+                        ))}
+                      {guided && (
+                        <p className="check-question">
+                          {check.reason.split(" · ").at(-1)}
+                        </p>
+                      )}
+                      {answered && t.answer !== undefined && (
+                        <div className="your-choice">
+                          Your answer · {check.options[t.answer]}
+                        </div>
+                      )}
+                      {t.status !== "check" && (
+                        <p className={answered ? "feedback" : "response-copy"}>
+                          {t.reason || "Your study plan"}
+                        </p>
+                      )}
+                      {t.steps.length > 0 && (
                         <>
-                          {t.taskId &&
-                            state.tasks.some(
-                              (task) => task.id === t.taskId && !task.done,
-                            ) && (
-                              <button
-                                className="primary"
-                                disabled={busy}
-                                onClick={async () => {
-                                  if (t.taskId && (await onComplete(t.taskId)))
-                                    setNotice(
-                                      "Step complete. Ask for the next task.",
-                                    );
-                                }}
-                              >
-                                Mark complete
-                              </button>
-                            )}
-                          {t.taskId &&
-                            state.tasks.some(
-                              (task) => task.id === t.taskId && task.done,
-                            ) && <small>Completed</small>}
+                          {t.status !== "response" && (
+                            <div className="practice-label">
+                              Try it yourself
+                            </div>
+                          )}
+                          <ol>
+                            {t.steps.map((s, i) => (
+                              <li key={i}>
+                                {t.reason ? s : s.split(" — ")[0]}
+                              </li>
+                            ))}
+                          </ol>
+                        </>
+                      )}
+                      <div className="agent-actions">
+                        {t.status === "response" ? (
+                          <>
+                            {t.taskId &&
+                              state.tasks.some(
+                                (task) => task.id === t.taskId && !task.done,
+                              ) && (
+                                <button
+                                  className="primary"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    if (
+                                      t.taskId &&
+                                      (await onComplete(t.taskId))
+                                    )
+                                      setNotice(
+                                        "Step complete. Ask for the next task.",
+                                      );
+                                  }}
+                                >
+                                  Mark complete
+                                </button>
+                              )}
+                            {t.taskId &&
+                              state.tasks.some(
+                                (task) => task.id === t.taskId && task.done,
+                              ) && <small>Completed</small>}
+                            <button
+                              className="secondary"
+                              onClick={() => onNavigate("Path")}
+                            >
+                              View roadmap
+                            </button>
+                          </>
+                        ) : t.status === "check" ? (
+                          check.options.map((option, index) => (
+                            <button
+                              key={option}
+                              aria-label={option}
+                              className="secondary option-button"
+                              disabled={busy}
+                              onClick={() => answerCheck(t, index)}
+                            >
+                              <span aria-hidden="true">{"ABC"[index]}</span>
+                              {option}
+                            </button>
+                          ))
+                        ) : t.status === "proposed" ? (
+                          <>
+                            <button
+                              className="primary"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (await onPlan(t.prompt, t.steps)) {
+                                  update(t.id, "saved");
+                                } else
+                                  setNotice(
+                                    "Could not confirm the save. Retry to check for existing steps.",
+                                  );
+                              }}
+                            >
+                              Save plan
+                            </button>
+                            <button
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() => update(t.id, "discarded")}
+                            >
+                              Discard
+                            </button>
+                          </>
+                        ) : (
+                          <small>
+                            {t.status === "saved"
+                              ? "Saved to workspace"
+                              : "Discarded"}
+                          </small>
+                        )}
+                        {t.status === "saved" && (
                           <button
                             className="secondary"
                             onClick={() => onNavigate("Path")}
                           >
                             View roadmap
                           </button>
-                        </>
-                      ) : t.status === "check" ? (
-                        plan(t.prompt, undefined, t.followUp).options.map(
-                          (option, index) => (
-                            <button
-                              key={option}
-                              className="secondary"
-                              disabled={busy}
-                              onClick={() => answerCheck(t, index)}
-                            >
-                              {option}
-                            </button>
-                          ),
-                        )
-                      ) : t.status === "proposed" ? (
-                        <>
-                          <button
-                            className="primary"
-                            disabled={busy}
-                            onClick={async () => {
-                              if (await onPlan(t.prompt, t.steps)) {
-                                update(t.id, "saved");
-                              } else
-                                setNotice(
-                                  "Could not confirm the save. Retry to check for existing steps.",
-                                );
-                            }}
-                          >
-                            Save plan
-                          </button>
+                        )}
+                        {guided && answered && last?.id === t.id && (
                           <button
                             className="secondary"
                             disabled={busy}
-                            onClick={() => update(t.id, "discarded")}
+                            onClick={() => void propose(t.prompt, !t.followUp)}
                           >
-                            Discard
+                            <RotateCcw size={15} />
+                            Another question
                           </button>
-                        </>
-                      ) : (
-                        <small>
-                          {t.status === "saved"
-                            ? "Saved to workspace"
-                            : "Discarded"}
-                        </small>
-                      )}
-                      {t.status === "saved" && (
-                        <button
-                          className="secondary"
-                          onClick={() => onNavigate("Path")}
-                        >
-                          View roadmap
-                        </button>
-                      )}
+                        )}
+                        {!guided && t.status === "proposed" && (
+                          <button
+                            className="secondary"
+                            onClick={() => onNavigate("Learn")}
+                          >
+                            Study from notes
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </article>
-            ))}
-            <div ref={bottom} />
+                </article>
+              );
+            })}
           </div>
         )}
         <div className="agent-input-area">
+          <dialog
+            ref={dialog}
+            className="lesson-menu"
+            aria-label="Guided practice"
+            onCancel={() => setCatalog(false)}
+            onClick={(e) => {
+              if (e.target === dialog.current) setCatalog(false);
+            }}
+          >
+            <div>
+              <div className="agent-history-head">
+                <strong>
+                  {intent === "15 minutes of"
+                    ? "Quick practice"
+                    : intent === "Explain"
+                      ? "Explain a concept"
+                      : "Quiz me"}
+                </strong>
+                <button
+                  className="icon"
+                  aria-label="Close topics"
+                  onClick={() => setCatalog(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <p>Choose a lesson or type another subject for a study plan.</p>
+              <div className="lesson-list">
+                {[
+                  "Python functions",
+                  "Python loops",
+                  "SQL COUNT",
+                  "SQL LEFT JOIN",
+                  "JavaScript arrays",
+                  "Algebra",
+                  "Photosynthesis",
+                  "Average speed",
+                ].map((title) => (
+                  <button
+                    key={title}
+                    disabled={busy}
+                    onClick={() => void propose(intent + " " + title)}
+                  >
+                    {title}
+                    <ArrowRight size={14} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </dialog>
+          {notice && (
+            <div className="agent-status" role="status">
+              <span>{notice}</span>
+              <button
+                className="icon"
+                aria-label="Dismiss message"
+                onClick={() => setNotice("")}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          {thinking && <p role="status">Working on your question…</p>}
           <form
             className="agent-composer"
             onSubmit={(e) => {
@@ -518,15 +907,20 @@ export function Agent({
             }}
           >
             <textarea
+              ref={field}
               aria-label="Learning goal"
               readOnly={thinking}
               placeholder={
                 ask
                   ? "Ask a study question"
-                  : "Try “I have 15 minutes for Python”"
+                  : last?.status === "check"
+                    ? "Type an answer or ask for a hint…"
+                    : chat
+                      ? "Ask for practice, a plan or your next step…"
+                      : "What would you like to study?"
               }
               rows={2}
-              maxLength={120}
+              maxLength={ask ? 2000 : 240}
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               onKeyDown={(e) => {
@@ -550,30 +944,92 @@ export function Agent({
                   Stop
                 </button>
               ) : (
-                <small>{ask ? "On-device tutor" : "Learning plan"}</small>
+                <div className="composer-tools">
+                  {!ask && (
+                    <button
+                      type="button"
+                      aria-expanded={catalog}
+                      onClick={() => {
+                        setHistory(false);
+                        setIntent("Explain");
+                        setCatalog(!catalog);
+                      }}
+                    >
+                      <BookOpen size={16} />
+                      Topics <ChevronDown size={13} />
+                    </button>
+                  )}
+                  {canAsk && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setAsk(!ask);
+                        setCatalog(false);
+                        setNotice("");
+                      }}
+                    >
+                      {ask ? "Use planner" : "Ask on device"}
+                    </button>
+                  )}
+                  {!canAsk && !!chat && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void propose("review")}
+                    >
+                      <RotateCcw size={15} />
+                      Review
+                    </button>
+                  )}
+                  {topic.length > 200 && (
+                    <small>
+                      {topic.length}/{ask ? 2000 : 240}
+                    </small>
+                  )}
+                </div>
               )}
               <button
                 className="primary"
                 aria-label="Send learning goal"
-                disabled={busy || !topic.trim()}
+                disabled={busy || !topic.trim() || (!ask && topic.length > 240)}
               >
                 <ArrowUp size={20} />
               </button>
             </div>
           </form>
+          {!chat && !ask && (
+            <div className="start-prompts">
+              {suggestions.map(({ icon: Icon, prompt, label }) => (
+                <button
+                  key={label}
+                  disabled={busy}
+                  onClick={() => {
+                    setIntent(prompt);
+                    setCatalog(true);
+                  }}
+                >
+                  <Icon size={17} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="agent-disclosure">
             {ask
               ? "On-device answers can be wrong. Check important facts."
-              : "Try Python, SQL, JavaScript or algebra · Ask “next”, “progress” or “review”"}
+              : chat
+                ? "Guided practice · Type “next” or “progress” for your tasks."
+                : "Guided lessons and study plans · Browse Topics to get started."}
           </p>
           {syncError && (
             <div role="alert">
               {syncError}
-              {loaded && (
+              {loaded && retryMethod !== "GET" && (
                 <button
                   className="secondary"
                   disabled={busy}
-                  onClick={() => void sync("PUT")}
+                  onClick={() => void sync(retryMethod)}
                 >
                   Retry
                 </button>
@@ -595,7 +1051,6 @@ export function Agent({
               </button>
             </div>
           )}
-          {notice && <p role="status">{notice}</p>}
         </div>
       </div>
     </section>

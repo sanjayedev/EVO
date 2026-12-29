@@ -12,7 +12,11 @@ EVO is a student-first AI learning platform designed to understand where a learn
 4. Save the plan, open the roadmap and complete a task. Reload to check that your progress survives.
 5. Try **SQL in 15 minutes** for a single focused exercise.
 
-The planner uses deterministic rules. Python, SQL, JavaScript and algebra each have a starting check and a follow-up. Finish a practice, challenge or explanation task and ask about the same subject again. Completion is self-reported. Other subjects get a general practice cycle.
+The study agent offers eight built-in lessons with worked examples and two checks each. Choose Topics for Python functions or loops, SQL COUNT or LEFT JOIN, JavaScript arrays, algebra, photosynthesis or average speed. You can type an option, use A/B/C or tap an answer. Try “hint” or “another question”. Other subjects get a self-study plan. The optional on-device tutor appears only where a compatible model is available.
+
+Workspace shows the next task and the review schedule. A missed check is due again after ten minutes. Correct answers move the next review out by two days, then seven. Reviews depend on chat history. Task completion is self-reported.
+
+Demo students can add notes and dates in Study. Use a question as the title and reveal the note after recalling the answer. Demo library entries are browser-local and excluded from exported workspace JSON. Signed-in students can use recall practice and save tasks. Temporary cloud chats survive navigation within EVO, but a reload or sign-out clears them unless chat sync is enabled.
 
 The web client uses Supabase Auth and the authenticated `evo_workspace` PostgreSQL function. A profile goal and new steps commit together. The FastAPI implementation is separate. See backend/migrations for the workspace function and row policies.
 

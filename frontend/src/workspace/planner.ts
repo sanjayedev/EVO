@@ -140,11 +140,209 @@ const followUps: Track[] = [
   },
 ];
 
+// Keep the first four indices stable for conversations saved before topic routing.
+const names = [
+  "Python",
+  "SQL",
+  "Algebra",
+  "JavaScript",
+  "SQL LEFT JOIN",
+  "Python loops",
+  "Photosynthesis",
+  "Average speed",
+];
+const joins = /\bleft\s+(?:outer\s+)?joins?\b|\bsql\s+joins?\b/i;
+const loops =
+  /\bpython\b.*\b(?:loops?|range|iteration)\b|\b(?:loops?|range|iteration)\b.*\bpython\b/is;
+const plants = /\bphotosynthesis\b/i;
+const speed = /\b(?:average speed|speed and distance|speed distance time)\b/i;
+tracks.push(
+  {
+    match: joins,
+    question:
+      "SQL LEFT JOIN · Asha has two scores. Ben has none. How many rows does students LEFT JOIN scores ON students.id = scores.student_id produce for these two students?",
+    choices: ["1", "2", "3"],
+    correct: 2,
+    why: "Asha contributes two rows, one per match. Ben still contributes one row, with NULL in the score columns. That makes three rows.",
+    repair:
+      "Draw the three rows for Asha and Ben. Put NULL in Ben’s empty score column.",
+    practice:
+      "Write a LEFT JOIN from students to scores. Predict the rows if Ben gets his first score.",
+    stretch:
+      "List each student and their number of scores, including students with zero. Use LEFT JOIN and COUNT(scores.id).",
+    proof: "Explain why COUNT(*) gives Ben one row even when he has no scores.",
+  },
+  {
+    match: loops,
+    question:
+      "Python loops · What is the last value of i in for i in range(2, 8, 2)?",
+    choices: ["6", "8", "4"],
+    correct: 0,
+    why: "Start at 2 and add 2 each time. The stop value is excluded, so the loop visits 2, 4 and 6.",
+    repair:
+      "List the values in range(2, 8, 2) on paper, then check with list(range(2, 8, 2)).",
+    practice:
+      "Use range to print 3, 6 and 9. Check that the loop stops before 12.",
+    stretch:
+      "Write a countdown using range that prints 10, 8, 6, 4, 2 and stops before zero.",
+    proof: "Explain which argument controls the direction of a Python range.",
+  },
+  {
+    match: plants,
+    question:
+      "Photosynthesis · Which substance supplies the carbon in the sugars a plant makes?",
+    choices: ["Water", "Carbon dioxide", "Oxygen"],
+    correct: 1,
+    why: "Leaves take in carbon dioxide. The plant uses energy from light to build sugars from that carbon. Water supplies hydrogen.",
+    repair:
+      "Sketch a leaf and label the incoming water, light and carbon dioxide. Circle the source of carbon.",
+    practice: "Trace one carbon atom from the air into a sugar molecule.",
+    stretch:
+      "Predict how reducing carbon dioxide affects sugar production when water and light are plentiful.",
+    proof:
+      "Explain the difference between an energy source and a source of matter in photosynthesis.",
+  },
+  {
+    match: speed,
+    question:
+      "Average speed · A bus covers 90 km in 1.5 hours, including stops. What is its average speed?",
+    choices: ["45 km/h", "60 km/h", "135 km/h"],
+    correct: 1,
+    why: "Divide the total distance by the full elapsed time, including stops. 90 ÷ 1.5 = 60 km/h.",
+    repair:
+      "Convert 90 minutes into hours. Divide 90 km by that time and label the units.",
+    practice: "Find the average speed for 120 km in 2 hours and 30 minutes.",
+    stretch:
+      "A bus travels 30 km in 30 minutes and 60 km in 90 minutes. Calculate its average speed over both legs.",
+    proof:
+      "Explain why a longer rest lowers average speed even if the driving speed stays the same.",
+  },
+);
+followUps.push(
+  {
+    match: joins,
+    question:
+      "SQL LEFT JOIN · Keep every student but match only passing scores. Where should scores.mark >= 50 go?",
+    choices: ["In WHERE", "In the JOIN’s ON condition", "In ORDER BY"],
+    correct: 1,
+    why: "ON decides which scores match. WHERE filters the result after the join, so a condition like NULL >= 50 removes unmatched students.",
+    repair:
+      "Compare ON s.id = r.student_id AND r.mark >= 50 with filtering r.mark in WHERE. Trace a student with no scores.",
+    practice:
+      "Write a LEFT JOIN that includes every student and only scores of at least 50.",
+    stretch:
+      "Count passing scores per student with LEFT JOIN. Verify a student with only failing scores gets zero.",
+    proof:
+      "Explain what happens to unmatched rows when a right-side filter moves to WHERE.",
+  },
+  {
+    match: loops,
+    question: "Python loops · What is list(range(5, 0, -2))?",
+    choices: ["[5, 3, 1, -1]", "[]", "[5, 3, 1]"],
+    correct: 2,
+    why: "A negative step moves downward. The next value after 1 would be −1, past the stop boundary.",
+    repair:
+      "Trace range(5, 0, -2) one subtraction at a time. Stop before reaching or passing zero.",
+    practice: "Count down from 7 to 1 using only odd numbers.",
+    stretch:
+      "Write a loop that sums the odd numbers from 9 down to 1. Verify the sum is 25.",
+    proof: "Explain why range(5, 0) is empty without a negative step.",
+  },
+  {
+    match: plants,
+    question:
+      "Photosynthesis · Which molecule is split to release oxygen during the light reactions?",
+    choices: ["Water", "Carbon dioxide", "Glucose"],
+    correct: 0,
+    why: "The light reactions split water, releasing oxygen. Carbon dioxide supplies carbon for sugars.",
+    repair:
+      "Draw separate arrows from water to oxygen and from carbon dioxide to sugar.",
+    practice:
+      "Label where light energy is used and where oxygen is released in a chloroplast sketch.",
+    stretch:
+      "Predict where labelled oxygen atoms from water could be detected during photosynthesis.",
+    proof: "Explain why the oxygen released by a leaf comes from water.",
+  },
+  {
+    match: speed,
+    question:
+      "Average speed · Walk 3 km in one hour, rest for one hour, then walk 3 km in another hour. What is the average over the whole trip?",
+    choices: ["2 km/h", "3 km/h", "6 km/h"],
+    correct: 0,
+    why: "The whole trip takes three hours. Divide 6 km by 3 hours to get 2 km/h.",
+    repair:
+      "Draw a timeline including the rest and mark the distance covered each hour.",
+    practice: "Recalculate the walking trip with a 30-minute rest.",
+    stretch:
+      "Find the longest rest that lets you average 2.4 km/h over this 6 km walk with two hours of walking.",
+    proof: "Compare moving time and elapsed time for a walk with one stop.",
+  },
+);
+
+const examples = [
+  [
+    "A function can display a number without giving it back to the caller. If double(n) contains return n * 2, then result = double(3) stores 6.",
+    "Python’s or returns the first truthy value, or the last value if none is truthy. For example, an empty string or 'guest' gives 'guest'.",
+  ],
+  [
+    "COUNT(*) counts rows. COUNT(column) counts rows with a value in that column. For [5, NULL], the two counts are 2 and 1.",
+    "A LEFT JOIN keeps every left row. For a student with no scores, the extra columns are NULL. COUNT(column) ignores NULL.",
+  ],
+  [
+    "Undo operations in reverse order. For 2(x + 1) = 10, first divide by 2, then subtract 1. Substituting x = 4 gives 10.",
+    "Simplify both sides. If x + 1 = x + 1, every x works. If x + 1 = x + 2, no x works.",
+  ],
+  [
+    "An assignment can give two names to one array. With const a = []; const b = a; changing b also changes what you see through a.",
+    "The spread operator creates a new outer array. If the array contains objects, the copies still point to those same objects.",
+  ],
+  [
+    "A LEFT JOIN keeps every row on the left. Each match adds a result row. If there is no match, the right columns are NULL.\n\nSELECT s.name, r.mark\nFROM students s\nLEFT JOIN scores r ON s.id = r.student_id;\n\nIf Mira scored 70 and Ravi has no score, the rows are (Mira, 70) and (Ravi, NULL).",
+    "ON controls which records match. WHERE filters the rows left after the join. For example, ON s.id = r.student_id AND r.term = 1 keeps even students without term 1 scores.",
+  ],
+  [
+    "range(start, stop, step) starts at the first number and stops before the second. For example, list(range(1, 6, 2)) gives [1, 3, 5].",
+    "A negative step counts down. For example, list(range(6, 1, -2)) gives [6, 4, 2].",
+  ],
+  [
+    "Plants use light energy to turn water and carbon dioxide into sugars. For example, carbon from the air can end up in the fruit of a tomato plant.",
+    "Light energy drives the splitting of water. The plant releases oxygen and uses the electrons to help make sugars.",
+  ],
+  [
+    "Average speed is total distance divided by total time. For example, cycling 12 km in 30 minutes gives 12 ÷ 0.5 = 24 km/h.",
+    "Count resting time when finding the average for a whole trip. Travelling 10 km in an hour and resting an hour gives 10 ÷ 2 = 5 km/h.",
+  ],
+];
+
+function trackIndex(goal: string, legacy = false) {
+  if (!legacy) {
+    const specific = tracks.findIndex((t, i) => i >= 4 && t.match.test(goal));
+    if (specific >= 0) return specific;
+  }
+  return tracks.findIndex((t, i) => i < 4 && t.match.test(goal));
+}
+
+export function lesson(goal: string, followUp = false, legacy = false) {
+  const index = trackIndex(goal, legacy);
+  return {
+    name: names[index],
+    example: examples[index]?.[followUp ? 1 : 0],
+    correct: (followUp ? followUps : tracks)[index]?.correct,
+  };
+}
+
+export function practiceForTask(title: string) {
+  const index = [...tracks, ...followUps].findIndex((t) =>
+    [t.repair, t.practice, t.stretch, t.proof].includes(title),
+  );
+  return index < 0 ? undefined : names[index % tracks.length];
+}
+
 export function hasPriorPractice(
   goal: string,
   tasks: readonly { title: string; done: boolean }[],
 ) {
-  const track = tracks.find((t) => t.match.test(goal));
+  const track = tracks[trackIndex(goal)];
   return (
     !!track &&
     tasks.some(
@@ -155,12 +353,18 @@ export function hasPriorPractice(
   );
 }
 
-export function plan(goal: string, answer?: number, followUp = false) {
-  const track = (followUp ? followUps : tracks).find((t) => t.match.test(goal));
+export function plan(
+  goal: string,
+  answer?: number,
+  followUp = false,
+  legacy = false,
+) {
+  const track = (followUp ? followUps : tracks)[trackIndex(goal, legacy)];
   const minutes = Number(
     goal.match(/\b(\d{1,3})\s*(?:min(?:ute)?s?|m)\b/i)?.[1],
   );
-  const brief = minutes > 0 && minutes <= 15;
+  const brief =
+    minutes > 0 ? minutes <= 15 : /\b(quick|short|fast review)\b/i.test(goal);
   const options = track && answer === undefined ? track.choices : [];
   const correct = track && answer === track.correct;
   const reason = track
@@ -168,8 +372,8 @@ export function plan(goal: string, answer?: number, followUp = false) {
       ? track.question
       : (correct ? "Correct. " : "Let’s revisit that. ") + track.why
     : brief
-      ? "Start with one short recall exercise."
-      : "Here’s a practice cycle you can check against your own notes.";
+      ? "I don’t have a guided lesson for this topic yet. Use your notes for this quick recall exercise."
+      : "I don’t have a guided lesson for this topic yet. Try this study plan with your own material.";
   const actions = track
     ? correct
       ? [track.stretch, track.proof]
@@ -185,7 +389,9 @@ export function plan(goal: string, answer?: number, followUp = false) {
     ? []
     : actions
         .slice(0, brief ? 1 : undefined)
-        .map((action) => (track ? action : action + " — " + goal.slice(0, 86)));
+        .map((action) =>
+          track ? action : (action + " — " + goal).slice(0, 180),
+        );
   return { reason, options, steps };
 }
 
@@ -236,6 +442,7 @@ export function studyRequest(
 
 type Attempt = {
   prompt: string;
+  lessonVersion?: number;
   answer?: number;
   answeredAt?: number;
   followUp?: boolean;
@@ -244,7 +451,6 @@ export function reviewQueue(
   chats: readonly { turns: Attempt[] }[],
   now = Date.now(),
 ) {
-  const names = ["Python", "SQL", "Algebra", "JavaScript"];
   const latest = new Map<
     number,
     {
@@ -260,7 +466,7 @@ export function reviewQueue(
     .filter((t) => t.answeredAt && t.answer !== undefined)
     .sort((a, b) => a.answeredAt! - b.answeredAt!);
   for (const turn of turns) {
-    const index = tracks.findIndex((t) => t.match.test(turn.prompt));
+    const index = trackIndex(turn.prompt, turn.lessonVersion === 1);
     const track = (turn.followUp ? followUps : tracks)[index];
     const prompt = names[index];
     if (!track || !prompt || !turn.answeredAt) continue;
